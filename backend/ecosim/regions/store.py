@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 
 import numpy as np
 
-from ecosim.core.workspace import profile_dir
+from ecosim.core.workspace import SHARED_PROFILE_ID, profile_dir
 from ecosim.regions.grid import GridSignature
 from ecosim.regions.pack import build_outlines, scan_pack
 
@@ -35,7 +35,7 @@ class RegionPackError(ValueError):
 
 
 def regions_dir() -> Path:
-    return profile_dir() / "regions"
+    return profile_dir(SHARED_PROFILE_ID) / "regions"  # packs are shared, set by an administrator
 
 
 def _slug(text: str) -> str:

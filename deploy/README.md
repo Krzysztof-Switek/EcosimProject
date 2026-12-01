@@ -2,11 +2,17 @@
 
 Aplikacja na serwerze: nginx serwuje zbudowany frontend (`frontend/dist`) i przekazuje
 `/api/` do backendu, który słucha tylko na `127.0.0.1:8000`. Dostęp wyłącznie po
-zalogowaniu (`backend/ecosim/core/auth.py`), dwie role:
+zalogowaniu (`backend/ecosim/core/auth.py`). Każde konto ma własny profil: własny aktywny
+model, własne zapisane obszary, własne dane. Trzy role:
 
-- **admin** — wszystko, w tym źródła danych, przeglądanie folderów serwera, paczki obszarów;
-- **tester** — przeglądanie, liczenie, eksport, zapisywanie obszarów; bez zmian w źródłach
-  danych i paczkach (kafelki wyszarzone, API odpowiada 403).
+| Rola | Dane wspólne (`/srv/ecosim/data/shared`) | Własne dane (`/srv/ecosim/data/users/<login>`) | Foldery innych | Paczki obszarów |
+|---|---|---|---|---|
+| **admin** | dodaje i usuwa (widzą je wszyscy) | — | widzi | zmienia |
+| **superuser** | używa | dodaje i usuwa | widzi, może podpiąć dla siebie | używa |
+| **tester** | używa | dodaje i usuwa | nie widzi | używa |
+
+Dane wgrywa się przez WinSCP/rsync: wspólne do `shared/`, dla konkretnej osoby do
+`users/<login>/`. Foldery zakłada `auth set-user` (i `deploy.sh` przy każdej aktualizacji).
 
 Serwer MIR: IP 153.19.105.85, **Ubuntu 24.04 LTS** (4 vCPU, 15 GB RAM), firewall: **firewalld**
 (strefa `public`, ufw wyłączony), SSH spoza sieci MIR tylko przez VPN. Certyfikat od IT:
@@ -110,8 +116,10 @@ sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload ngin
 ecosim_cli() { sudo -u ecosim bash -c "set -a; . /etc/ecosim/ecosim.env; cd /srv/ecosim/app && \
   PYTHONPATH=backend .venv/bin/python -m ecosim.cli $*"; }
 ecosim_cli auth set-user admin --role admin
+ecosim_cli auth set-user Maciek --role superuser
 ecosim_cli auth set-user sweden --role tester    # konto(a) testerów
-ecosim_cli auth status                           # lista kont
+ecosim_cli auth status                           # lista kont i ich folderów
+ecosim_cli auth folders                          # foldery dla kont założonych wcześniej
 ```
 
 ## 7. Firewall
@@ -166,7 +174,11 @@ sudo -u ecosim bash -c 'cd /srv/ecosim/app && bash deploy/deploy.sh'
   skrypt tego nie robi (to plik IT) -- do uzgodnienia z IT.
 - Certyfikat `*.mir.gdynia.pl` jest ważny do **8.01.2027**: po wymianie przez IT tylko
   `sudo systemctl reload nginx`.
-- Wszyscy zalogowani dzielą jeden profil (aktywne źródło danych, zapisane obszary).
+- Profil admina (`profiles/default`) to dane wspólne; pozostałe konta: `profiles/user-<login>`.
+  Indeks danych wspólnych budowany jest raz, dla wszystkich. Usunięcie konta nie usuwa jego
+  folderu ani profilu.
+- Login: do 32 znaków, litery bez polskich znaków, cyfry, `.`, `_`, `-` (jest nazwą folderu).
+  Wielkość liter ma znaczenie.
 
 ## Wycofanie (gdyby coś poszło nie tak)
 

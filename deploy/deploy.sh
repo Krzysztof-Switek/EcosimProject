@@ -18,6 +18,9 @@ UV="${UV:-$(command -v uv || echo /srv/ecosim/bin/uv)}"
 # Frontend: static build served by nginx.
 (cd frontend && npm ci --no-audit --no-fund && npm run build)
 
+# Data folders of the accounts (shared + one per account; the service can't create them).
+(set -a; . /etc/ecosim/ecosim.env; set +a; PYTHONPATH=backend .venv/bin/python -m ecosim.cli auth folders)
+
 sudo systemctl restart ecosim
 for _ in $(seq 1 30); do
   curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break

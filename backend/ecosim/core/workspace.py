@@ -17,12 +17,16 @@ folder before anything else works. See
 Everything persistent this app owns -- this registry and (via
 ``core.config.Settings.store_dir``) the canonical derived store -- lives
 under one *profile* directory (``profile_dir()`` below), never inside the
-project's own code tree. Exactly one profile (``DEFAULT_PROFILE_ID``) exists
-today since there's no auth yet, but every consumer already goes through
-``profile_dir(profile_id)`` rather than assuming a single fixed path -- so
-wiring in a real per-account profile id later (once auth exists) is a change
-to *how the id is resolved*, not to the directory layout itself. See
-``docs/Plans and TO_DO lists/28.08_session_summary.md``.
+project's own code tree.
+
+Profiles per account (signing in on, see ``core/auth.py``): the profile of a
+request is a context variable the API's session middleware sets
+(``use_profile``) -- ``default`` for administrators and without signing in,
+``user-<name>`` for everyone else. Each profile has its own registry, active
+sources, live store and saved areas. The ``default`` profile's sources are
+the *shared* data: every other profile's registry lists them too (read-only
+there, ``DataSource.shared``) and uses their caches where they are, so a
+shared source is indexed once for everybody.
 
 Deliberately has NO dependency on ``ecosim.ingestion.*``/``ecosim.catalog.*``
 -- ``core.config`` imports this module, so importing anything that itself
@@ -36,7 +40,10 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -103,9 +110,13 @@ class DataSource:
     # identified -- set by every successful scan, or on its own via
     # POST /admin/sources/{id}/identify for sources scanned before this existed.
     models: dict | None = None
+    # Listed from the shared (administrator's) registry in another profile --
+    # usable, not changeable there. Never persisted.
+    shared: bool = False
 
     def to_json(self) -> dict:
         d = asdict(self)
+        d.pop("shared", None)
         d["path"] = str(self.path)
         d["added_at"] = self.added_at.isoformat()
         d["last_scanned_at"] = self.last_scanned_at.isoformat() if self.last_scanned_at else None
@@ -146,8 +157,19 @@ class WorkspaceRegistry:
     sources) where that's simpler and safer than an in-memory cache that
     could go stale across requests or CLI invocations."""
 
-    def __init__(self, config_path: Path):
+    def __init__(self, config_path: Path, shared: WorkspaceRegistry | None = None):
         self._config_path = config_path
+        # The shared registry, when this is another profile's (see module docstring).
+        self.shared = shared
+
+    def _owns(self, source_id: str) -> bool:
+        return any(s["id"] == source_id for s in self._load()["sources"])
+
+    def _shared_has(self, source_id: str) -> bool:
+        return self.shared is not None and self.shared.get(source_id) is not None
+
+    def is_shared(self, source_id: str) -> bool:
+        return not self._owns(source_id) and self._shared_has(source_id)
 
     def _load(self) -> dict:
         if not self._config_path.exists():
@@ -162,10 +184,18 @@ class WorkspaceRegistry:
 
     def list_sources(self, kind: SourceKind | None = None) -> list[DataSource]:
         sources = [DataSource.from_json(s) for s in self._load()["sources"]]
+        if self.shared is not None:
+            own = {s.id for s in sources}
+            sources = [replace(s, shared=True) for s in self.shared.list_sources() if s.id not in own] + sources
         return [s for s in sources if kind is None or s.kind == kind]
 
     def get(self, source_id: str) -> DataSource | None:
         return next((s for s in self.list_sources() if s.id == source_id), None)
+
+    def active_ids(self) -> set[str]:
+        """The ids marked active here, whether or not they still resolve to a source."""
+        data = self._load()
+        return {data[k] for k in ("active_output_id", "active_input_id") if data.get(k)}
 
     def active(self, kind: SourceKind) -> DataSource | None:
         data = self._load()
@@ -173,7 +203,9 @@ class WorkspaceRegistry:
         if not active_id:
             return None
         raw = next((s for s in data["sources"] if s["id"] == active_id), None)
-        return DataSource.from_json(raw) if raw else None
+        if raw:
+            return DataSource.from_json(raw)
+        return self.get(active_id) if self.shared is not None else None
 
     def add_source(self, name: str, path: Path, kind: SourceKind, *, keep_local: bool = False) -> DataSource:
         if not path.is_dir():
@@ -223,12 +255,15 @@ class WorkspaceRegistry:
         touching the filesystem beyond this one JSON file."""
         data = self._load()
         data["sources"] = [s for s in data["sources"] if s["id"] != source_id]
+        # (a shared source is only let go of here: no longer active in this profile)
         for key in ("active_output_id", "active_input_id"):
             if data.get(key) == source_id:
                 data[key] = None
         self._write(data)
 
     def set_map_crs(self, source_id: str, map_crs: str | None) -> None:
+        if self.is_shared(source_id):
+            return self.shared.set_map_crs(source_id, map_crs)  # type: ignore[union-attr]
         data = self._load()
         match = next((s for s in data["sources"] if s["id"] == source_id), None)
         if match is None:
@@ -237,6 +272,8 @@ class WorkspaceRegistry:
         self._write(data)
 
     def set_models(self, source_id: str, models: dict) -> None:
+        if self.is_shared(source_id):
+            return self.shared.set_models(source_id, models)  # type: ignore[union-attr]
         data = self._load()
         match = next((s for s in data["sources"] if s["id"] == source_id), None)
         if match is None:
@@ -246,10 +283,10 @@ class WorkspaceRegistry:
 
     def set_active(self, source_id: str) -> None:
         data = self._load()
-        match = next((s for s in data["sources"] if s["id"] == source_id), None)
+        match = self.get(source_id)
         if match is None:
             raise ValueError(f"Unknown data source: {source_id}")
-        data[f"active_{match['kind']}_id"] = source_id
+        data[f"active_{match.kind}_id"] = source_id
         self._write(data)
 
     def mark_scanned(
@@ -263,6 +300,10 @@ class WorkspaceRegistry:
         scan_duration_seconds: float | None = None,
         models: dict | None = None,
     ) -> None:
+        if self.is_shared(source_id):
+            return self.shared.mark_scanned(  # type: ignore[union-attr]
+                source_id, ok=ok, error=error, data_kind=data_kind, run_count=run_count,
+                scan_duration_seconds=scan_duration_seconds, models=models)
         data = self._load()
         for s in data["sources"]:
             if s["id"] == source_id:
@@ -282,6 +323,34 @@ class WorkspaceRegistry:
 
 
 DEFAULT_PROFILE_ID = "default"
+# The administrators' profile: its sources are the data every account sees.
+SHARED_PROFILE_ID = DEFAULT_PROFILE_ID
+_profile: ContextVar[str] = ContextVar("ecosim_profile", default=DEFAULT_PROFILE_ID)
+
+
+def current_profile_id() -> str:
+    return _profile.get()
+
+
+@contextmanager
+def use_profile(profile_id: str) -> Iterator[None]:
+    """Run the enclosed code in this profile (the session middleware does it
+    per request; threads started inside get it via ``contextvars.copy_context``)."""
+    token = _profile.set(profile_id)
+    try:
+        yield
+    finally:
+        _profile.reset(token)
+
+
+def profile_for(username: str, role: str) -> str:
+    return SHARED_PROFILE_ID if role == "admin" else f"user-{username}"
+
+
+def user_profile_ids() -> list[str]:
+    """Every per-account profile that exists on disk (not the shared one)."""
+    root = _config_dir() / "profiles"
+    return sorted(p.name for p in root.glob("user-*") if p.is_dir()) if root.is_dir() else []
 
 
 def _config_dir() -> Path:
@@ -289,14 +358,18 @@ def _config_dir() -> Path:
     return Path(override).expanduser() if override else Path.home() / ".ecosim"
 
 
-def profile_dir(profile_id: str = DEFAULT_PROFILE_ID) -> Path:
+def profile_dir(profile_id: str | None = None) -> Path:
     """Root directory for one profile's persistent state. Both this
     registry's JSON file and (via ``core.config.Settings.store_dir``) the
     canonical derived store live under here -- outside the project's own
     code tree, so they survive independently of it and are never mistaken
-    for something the app ships/bundles."""
-    return _config_dir() / "profiles" / profile_id
+    for something the app ships/bundles. No id: the current profile."""
+    return _config_dir() / "profiles" / (profile_id or _profile.get())
 
 
 def get_workspace_registry() -> WorkspaceRegistry:
-    return WorkspaceRegistry(profile_dir() / "workspaces.json")
+    """This profile's registry; outside the shared profile it lists the shared sources too."""
+    own = profile_dir() / "workspaces.json"
+    if current_profile_id() == SHARED_PROFILE_ID:
+        return WorkspaceRegistry(own)
+    return WorkspaceRegistry(own, shared=WorkspaceRegistry(profile_dir(SHARED_PROFILE_ID) / "workspaces.json"))

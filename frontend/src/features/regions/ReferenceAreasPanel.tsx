@@ -233,7 +233,7 @@ export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
             {browse.data && (
               <>
                 <div className="datasource__breadcrumb mono">
-                  {!browse.data.is_drives_list && (
+                  {browse.data.has_drives && !browse.data.is_drives_list && (
                     <button className="badge badge--btn" onClick={() => setBrowsePath(DRIVES)} disabled={working}>
                       💻 This PC
                     </button>

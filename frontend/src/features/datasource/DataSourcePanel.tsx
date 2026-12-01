@@ -306,6 +306,14 @@ export function DataSourcePanel({
                 <span className="datasource__loaded-name">
                   {source.name}
                   {source.active && <span className="badge badge--ok datasource__loaded-badge">Active now</span>}
+                  {source.shared && (
+                    <span
+                      className="badge badge--muted datasource__loaded-badge"
+                      title="Added by an administrator for everyone: you can use it, not change it."
+                    >
+                      Shared
+                    </span>
+                  )}
                 </span>
                 {source.data_kind && DATA_KIND_META[source.data_kind] && (
                   <span className={`badge datasource__loaded-badge ${DATA_KIND_META[source.data_kind].className}`}>
@@ -351,6 +359,7 @@ export function DataSourcePanel({
                   </span>
                 ) : (
                   <span className="datasource__loaded-actions">
+                    {!source.shared && (
                     <span className="datasource__loaded-actions-group">
                       <button className="btn btn--ghost" onClick={() => rescanOneSource(source)} disabled={busyId !== null}>
                         {busyId === source.id
@@ -367,6 +376,7 @@ export function DataSourcePanel({
                         Remove
                       </button>
                     </span>
+                    )}
                     {!source.active && source.status === "ok" && (
                       <button className="btn btn--success" onClick={() => useSource(source)} disabled={busyId !== null}>
                         {busyId === source.id ? "Starting…" : "Use this"}
@@ -402,7 +412,7 @@ export function DataSourcePanel({
           {browse.data && (
             <>
               <div className="datasource__breadcrumb mono">
-                {!browse.data.is_drives_list && (
+                {browse.data.has_drives && !browse.data.is_drives_list && (
                   <button className="badge badge--btn" onClick={() => setBrowsePath(DRIVES)} disabled={submitting}>
                     💻 This PC
                   </button>

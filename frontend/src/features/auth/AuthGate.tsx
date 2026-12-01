@@ -104,8 +104,9 @@ function LoginPage({ onSignedIn }: { onSignedIn: (s: AuthStatus) => void }) {
   );
 }
 
-/** Whether this user may change what the app runs on for everyone (data
- * sources, reference-area packs): yes without signing in, else admins only. */
+/** Whether this user may change what the app runs on for everyone (the
+ * shared data sources, reference-area packs): yes without signing in, else
+ * administrators only. Everyone adds and removes data of their own. */
 export function useCanManage(): boolean {
   const auth = useAuth();
   return !auth || auth.status.role === "admin";

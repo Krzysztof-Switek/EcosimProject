@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import contextvars
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -34,7 +35,15 @@ import pandas as pd
 from ecosim.catalog.build import build_catalog
 from ecosim.core.config import Settings, settings_for_single_source, source_cache_dir
 from ecosim.core.schema import RASTER_INDEX_COLUMNS
-from ecosim.core.workspace import DataSource, WorkspaceRegistry
+from ecosim.core.workspace import (
+    SHARED_PROFILE_ID,
+    DataSource,
+    WorkspaceRegistry,
+    current_profile_id,
+    get_workspace_registry,
+    use_profile,
+    user_profile_ids,
+)
 from ecosim.ingestion.file_access import (
     SourceNotLocalError,
     can_make_local,
@@ -456,6 +465,7 @@ def rescan_source(
     still_active = registry.active(source.kind)
     if still_active is not None and still_active.id == source.id:
         combine_and_rebuild(registry)
+    _rebuild_profiles_using(source.id, forget=False)
     return result
 
 
@@ -471,6 +481,27 @@ def remove_source_and_rebuild(registry: WorkspaceRegistry, source_id: str) -> No
     shutil.rmtree(source_cache_dir(source_id), ignore_errors=True)
     registry.remove_source(source_id)
     combine_and_rebuild(registry)
+    _rebuild_profiles_using(source_id, forget=True)
+
+
+def _rebuild_profiles_using(source_id: str, *, forget: bool) -> None:
+    """After a shared source is rescanned or removed (only the shared profile
+    can): every account that has it active gets its live store rebuilt --
+    after letting go of it, when it was removed -- so no one's catalog points
+    at a deleted cache."""
+    if current_profile_id() != SHARED_PROFILE_ID:
+        return
+    for profile in user_profile_ids():
+        with use_profile(profile):
+            registry = get_workspace_registry()
+            if source_id not in registry.active_ids():
+                continue
+            if forget:
+                registry.remove_source(source_id)
+            try:
+                combine_and_rebuild(registry)
+            except Exception:  # noqa: BLE001 -- one account's store must not fail the others
+                log.exception("Rebuilding %s after a change to shared source %s failed", profile, source_id)
 
 
 def migrate_legacy_store_if_needed(registry: WorkspaceRegistry) -> None:
@@ -665,7 +696,8 @@ def _start_background(source: DataSource, run_work: Callable[[ProgressFn, thread
             with _progress_lock:
                 _cancel_events.pop(source.id, None)
 
-    threading.Thread(target=run, daemon=True).start()
+    # in the profile of the request that started it (core/workspace.py)
+    threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True).start()
 
 
 def start_activation(registry: WorkspaceRegistry, source: DataSource) -> None:

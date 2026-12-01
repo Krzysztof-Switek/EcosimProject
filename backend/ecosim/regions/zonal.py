@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import contextvars
 import threading
 import time
 import uuid
@@ -547,7 +548,8 @@ def start_job(plan: ZonalPlan) -> ZonalJob:
             job.error = str(exc)
             job.status = "error"
 
-    threading.Thread(target=run, daemon=True, name=f"zonal-{job.id}").start()
+    threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True,
+                     name=f"zonal-{job.id}").start()
     return job
 
 

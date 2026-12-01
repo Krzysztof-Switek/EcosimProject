@@ -1,17 +1,25 @@
-"""Sign-in for a shared server: accounts set from the CLI, two roles.
+"""Sign-in for a shared server: accounts set from the CLI, three roles.
 
 Off unless set up: on a personal computer (no ``auth.json`` in the profile)
 the app opens without signing in, as before. ``ecosim auth set-user <name>
---role admin|tester`` writes ``<profile>/auth.json`` -- per account the name,
+--role admin|superuser|tester`` writes ``<profile>/auth.json`` -- per account the name,
 role and password as a scrypt hash (never the password itself), plus a random
 secret that signs session cookies; from then on every API call except
 ``/auth/*`` and ``/health`` needs a valid session. On a server set
 ``ECOSIM_REQUIRE_AUTH=1`` so that a missing ``auth.json`` locks the app
 instead of leaving it open.
 
-Roles: ``admin`` can do everything; ``tester`` can look, compute, export and
-save areas, but not change what the app runs on for everyone -- data sources,
-the server's folders, reference-area packs (``admin_only``).
+Roles and data (each account works in its own profile, core/workspace.py):
+
+- ``admin``: the shared data everyone sees (adds/removes it, reference-area
+  packs, ``admin_only``); browses the whole data folder.
+- ``superuser``: own data, from any account's folder (browses the whole data
+  folder); uses the shared data, can't change it.
+- ``tester``: own data from its own folder (``core/folders.py``); uses the
+  shared data, can't change it.
+
+The account of the request in hand: ``current()`` (``acting_as``, set by the
+API's session middleware).
 
 Session: an HMAC-signed cookie (``ecosim_session``: user, a fingerprint of
 their password hash, expiry), HttpOnly, SameSite=Strict, Secure behind HTTPS.
@@ -30,14 +38,20 @@ import os
 import secrets
 import threading
 import time
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from ecosim.core.workspace import profile_dir
+from ecosim.core.workspace import SHARED_PROFILE_ID, profile_dir, profile_for, use_profile
 
 COOKIE_NAME = "ecosim_session"
 SESSION_SECONDS = 12 * 3600
-ROLES = ("admin", "tester")
+ROLES = ("admin", "superuser", "tester")
+# Also a folder name (core/folders.py) and part of a profile id.
+_USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
 _MAX_FAILURES = 5
 _FAILURE_WINDOW_S = 15 * 60
 _SCRYPT = {"n": 2**15, "r": 8, "p": 1}
@@ -60,7 +74,7 @@ class AuthConfig:
 
 
 def auth_path() -> Path:
-    return profile_dir() / "auth.json"
+    return profile_dir(SHARED_PROFILE_ID) / "auth.json"  # one set of accounts, whoever asks
 
 
 def required() -> bool:
@@ -82,10 +96,30 @@ def enabled() -> bool:
 
 
 def admin_only(method: str, path: str) -> bool:
-    """Calls that change what the app runs on for everyone, or look at the server's disk."""
-    if path.startswith("/admin/"):
-        return method != "GET" or path == "/admin/browse"
+    """Calls that change what the app runs on for everyone. (Changing a shared
+    data source is refused in api/routers/sources.py, which knows whose it is.)"""
+    if path == "/admin/reload":
+        return True
     return path.startswith("/regions/packs") and method != "GET"
+
+
+_account: ContextVar[Account | None] = ContextVar("ecosim_account", default=None)
+
+
+def current() -> Account | None:
+    """The signed-in account of this request; None when signing in is off."""
+    return _account.get()
+
+
+@contextmanager
+def acting_as(account: Account) -> Iterator[None]:
+    """This account, in its own profile, for the enclosed code."""
+    token = _account.set(account)
+    try:
+        with use_profile(profile_for(account.username, account.role)):
+            yield
+    finally:
+        _account.reset(token)
 
 
 # --------------------------------------------------------------------------- passwords
@@ -132,8 +166,8 @@ def set_user(username: str, password: str, role: str) -> None:
     """Add an account, or set an existing one's password and role (which
     ends its sessions)."""
     username = username.strip()
-    if not username:
-        raise ValueError("The user name can't be empty.")
+    if not _USERNAME.fullmatch(username):
+        raise ValueError("User name: up to 32 letters, digits, '.', '_' or '-' (no spaces, no Polish letters).")
     if role not in ROLES:
         raise ValueError(f"Role must be one of: {', '.join(ROLES)}.")
     if len(password) < 10:

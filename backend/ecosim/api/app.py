@@ -48,8 +48,9 @@ def create_app() -> FastAPI:
         if account is None:
             return JSONResponse(status_code=401, content={"detail": "Sign in first."})
         if account.role != "admin" and auth_core.admin_only(request.method, request.url.path):
-            return JSONResponse(status_code=403, content={"detail": "Only the administrator can do this."})
-        return await call_next(request)
+            return JSONResponse(status_code=403, content={"detail": "Only an administrator can do this."})
+        with auth_core.acting_as(account):  # its own profile (core/workspace.py)
+            return await call_next(request)
 
     def _migrate_store() -> None:
         # One-time, idempotent move from the old single-global-store layout

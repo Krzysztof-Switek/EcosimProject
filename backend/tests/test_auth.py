@@ -90,12 +90,20 @@ def test_tester_can_look_but_not_change_the_setup(client):
     assert client.get("/areas").status_code == 200
     assert client.put("/areas", json={"areas": [], "selected": []}).status_code == 200  # saving areas is fine
     assert client.get("/admin/sources").status_code == 200  # the start page lists them
-    assert client.get("/admin/browse").status_code == 403  # the server's disk
-    assert client.post("/admin/sources", json={}).status_code == 403
-    assert client.post("/admin/sources/x/activate").status_code == 403
+    assert client.post("/admin/reload").status_code == 403
     assert client.delete("/regions/packs/x").status_code == 403
     assert client.post("/regions/packs", json={"path": "/"}).status_code == 403
 
+
+
+def test_browse_root_has_no_drive_list(client, tmp_path, monkeypatch):
+    """On a server "This PC" isn't offered, and asking for it opens the root (not a 403)."""
+    root = tmp_path / "data"
+    (root / "model").mkdir(parents=True)
+    monkeypatch.setenv("ECOSIM_BROWSE_ROOT", str(root))
+    out = client.get("/admin/browse", params={"path": "__DRIVES__"}).json()
+    assert out["has_drives"] is False and out["is_drives_list"] is False
+    assert [e["name"] for e in out["entries"]] == ["model"]
 
 def test_failed_attempts_are_limited(client):
     auth.set_user("admin", ADMIN_PW, "admin")

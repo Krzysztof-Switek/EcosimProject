@@ -131,7 +131,6 @@ function SourceTile({
   onClick,
   activating,
   activatingStatus,
-  canManage,
 }: {
   kind: DataSourceKind;
   icon: string;
@@ -150,15 +149,12 @@ function SourceTile({
   onClick: (kind: DataSourceKind) => void;
   activating: ActivatingSource | null;
   activatingStatus: ActivationStatus | null;
-  canManage: boolean;
 }) {
   const isActivatingThis = activating?.kind === kind;
   return (
     <button
       className="landing__tile landing__tile--upload landing__tile--source"
       onClick={() => onClick(kind)}
-      disabled={!canManage}
-      title={canManage ? undefined : MANAGED_BY_ADMIN}
     >
       <span className="landing__icon" aria-hidden="true">
         {icon}
@@ -224,7 +220,7 @@ function EcopathStubTile() {
   );
 }
 
-const MANAGED_BY_ADMIN = "Only the administrator can change this.";
+const MANAGED_BY_ADMIN = "View only: an administrator sets these up for everyone.";
 
 /** Reference areas (optional): ICES / management region maps on the model's
  * grid, used by analyses -- see features/regions/ReferenceAreasPanel.tsx. */
@@ -322,7 +318,7 @@ export function Landing({
   const tried = useRef(new Set<string>());
   useEffect(() => {
     for (const s of [activeOutput, activeInput]) {
-      if (!canManage) break; // identifying records it on the source -- an administrator's change
+      if (s?.shared && !canManage) continue; // identifying records it on the source -- shared data is an administrator's
       if (!s || s.models?.version === IDENTIFY_VERSION || s.status !== "ok" || tried.current.has(s.id)) continue;
       tried.current.add(s.id);
       setIdentifying((prev) => new Set(prev).add(s.id));
@@ -366,7 +362,6 @@ export function Landing({
             onClick={onOpenSource}
             activating={activating}
             activatingStatus={activatingStatus}
-            canManage={canManage}
           />
           <SourceTile
             kind="input"
@@ -380,7 +375,6 @@ export function Landing({
             onClick={onOpenSource}
             activating={activating}
             activatingStatus={activatingStatus}
-            canManage={canManage}
           />
         </div>
       </div>

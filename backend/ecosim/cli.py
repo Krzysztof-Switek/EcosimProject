@@ -195,7 +195,7 @@ app.add_typer(auth_app, name="auth")
 
 
 @auth_app.command("set-user")
-def auth_set_user(username: str, role: str = typer.Option("tester", help="admin or tester")) -> None:
+def auth_set_user(username: str, role: str = typer.Option("tester", help="admin (shared data), superuser (own data, sees all folders) or tester (own data, own folder)")) -> None:
     """Add an account or set its password/role (the password is asked here,
     never on the command line). The first account must be an admin; that
     turns signing in on."""
@@ -208,6 +208,28 @@ def auth_set_user(username: str, role: str = typer.Option("tester", help="admin 
         typer.echo(str(exc))
         raise typer.Exit(1) from exc
     typer.echo(f"Account {username} ({role}) saved in {auth.auth_path()}.")
+    _ensure_folders()
+
+
+def _ensure_folders() -> None:
+    from ecosim.core import auth, folders
+
+    cfg = auth.load_config()
+    try:
+        created = folders.ensure_folders(list(cfg.accounts) if cfg else [])
+    except OSError as exc:
+        typer.echo(f"Could not create the data folders: {exc}")
+        raise typer.Exit(1) from exc
+    for folder in created:
+        typer.echo(f"Data folder created: {folder}")
+
+
+@auth_app.command("folders")
+def auth_folders() -> None:
+    """Create the shared data folder and each account's own one (under
+    ECOSIM_BROWSE_ROOT) -- for accounts set before folders existed."""
+    _ensure_folders()
+    typer.echo("Data folders are in place.")
 
 
 @auth_app.command("remove-user")
@@ -229,8 +251,14 @@ def auth_status() -> None:
 
     cfg = auth.load_config()
     typer.echo(f"Signing in: {'on' if cfg else 'off'}{' (required by ECOSIM_REQUIRE_AUTH)' if auth.required() else ''}")
+    from ecosim.core import folders
+
+    root = folders.data_root()
     for a in cfg.accounts if cfg else ():
-        typer.echo(f"  {a.username}  ({a.role})")
+        where = ""
+        if root is not None:
+            where = f"  data: {root / folders.SHARED_FOLDER if a.role == 'admin' else folders.user_folder(root, a.username)}"
+        typer.echo(f"  {a.username}  ({a.role}){where}")
 
 
 @auth_app.command("disable")

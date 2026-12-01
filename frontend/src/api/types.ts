@@ -220,6 +220,8 @@ export interface DataSource {
   map_crs: string | null;
   // Which EwE models the files come from; null = not identified yet. See ModelInventory.
   models: ModelInventory | null;
+  /** The administrators' data, seen from another account: usable, not changeable. */
+  shared: boolean;
 }
 
 /** What a source's files were identified as (backend ingestion/model_origin.py).
@@ -275,6 +277,8 @@ export interface BrowseResult {
   parent: string | null;
   entries: BrowseEntry[];
   is_drives_list: boolean;
+  /** "This PC" (Windows drive list) exists: Windows, not a server. */
+  has_drives: boolean;
 }
 
 /** A region layer (ICES subdivisions/rectangles, a management mask) on one
@@ -362,8 +366,8 @@ export interface AuthStatus {
   /** Whether this server needs signing in. */
   enabled: boolean;
   user: string | null;
-  /** "admin" can change data sources and reference areas; "tester" only uses them. */
-  role: "admin" | "tester" | null;
+  /** "admin": the shared data and reference areas; "superuser"/"tester": data of their own (core/auth.py). */
+  role: "admin" | "superuser" | "tester" | null;
 }
 
 /** One area x group/fleet x year of a zonal summary (backend regions/zonal.py). */

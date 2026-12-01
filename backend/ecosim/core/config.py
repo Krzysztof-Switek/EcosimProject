@@ -52,7 +52,14 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ecosim.core.workspace import DataSource, NoActiveDataSourceError, get_workspace_registry, profile_dir
+from ecosim.core.workspace import (
+    SHARED_PROFILE_ID,
+    DataSource,
+    NoActiveDataSourceError,
+    current_profile_id,
+    get_workspace_registry,
+    profile_dir,
+)
 
 # backend/ecosim/core/config.py -> project root is three parents up.
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -132,8 +139,13 @@ def source_cache_dir(source_id: str) -> Path:
     """Where one source's own, independently-cached ingest output lives --
     see this module's docstring's "Per-source cache" note. Pure path
     builder (no registry lookup, no I/O) so it's cheap to call from
-    anywhere that just needs to check/build/delete a source's cache slot."""
-    return profile_dir() / "store" / "sources" / source_id
+    anywhere that just needs to check/build/delete a source's cache slot.
+    A shared source's cache stays in the shared profile, whoever uses it
+    (core/workspace.py: profiles)."""
+    profile = current_profile_id()
+    if profile != SHARED_PROFILE_ID and get_workspace_registry().is_shared(source_id):
+        profile = SHARED_PROFILE_ID
+    return profile_dir(profile) / "store" / "sources" / source_id
 
 
 def dir_size_bytes(path: Path) -> int:

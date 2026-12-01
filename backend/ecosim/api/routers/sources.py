@@ -21,8 +21,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ecosim.core import folders
 from ecosim.core.config import dir_size_bytes, source_cache_dir
-from ecosim.core.workspace import DataSource, SourceKind, get_workspace_registry
+from ecosim.core.workspace import DataSource, SourceKind, WorkspaceRegistry, get_workspace_registry
 from ecosim.ingestion.activation import (
     get_activation_progress,
     get_running_activation,
@@ -65,6 +66,8 @@ class SourceOut(BaseModel):
     map_crs: str | None = None
     # Which EwE models the files come from (see DataSource.models); None = not identified yet.
     models: dict | None = None
+    # The administrators' data, seen here from another account: usable, not changeable.
+    shared: bool = False
 
     @classmethod
     def from_source(cls, source: DataSource, *, active: bool) -> "SourceOut":
@@ -85,6 +88,7 @@ class SourceOut(BaseModel):
             scan_warnings=scan_warnings(source.id) if source.status == "ok" else [],
             map_crs=source.map_crs,
             models=source.models,
+            shared=source.shared,
         )
 
 
@@ -111,6 +115,9 @@ class BrowseOut(BaseModel):
     parent: str | None
     entries: list[BrowseEntry]
     is_drives_list: bool = False
+    # Whether "This PC" (the Windows drive list) can be shown: Windows and no
+    # ECOSIM_BROWSE_ROOT -- never on a server.
+    has_drives: bool = False
 
 
 # Sentinel passed as `path` (never a real filesystem path -- intercepted
@@ -154,6 +161,17 @@ def _looks_like_ewe_export(path: Path) -> bool:
     return any(p.suffix.lower() in (".csv", ".asc") for p in entries if p.is_file())
 
 
+def _changeable(registry: WorkspaceRegistry, source_id: str) -> DataSource:
+    """The source, when this account may change it (rescan, remove, its map CRS):
+    404 if it can't see it, 403 if it's the shared data of the administrators."""
+    source = registry.get(source_id)
+    if source is None:
+        raise HTTPException(404, f"Unknown data source: {source_id}")
+    if source.shared:
+        raise HTTPException(403, "This is shared data: only an administrator can change it.")
+    return source
+
+
 @router.get("/sources", response_model=list[SourceOut])
 def list_sources(kind: SourceKind | None = None) -> list[SourceOut]:
     registry = get_workspace_registry()
@@ -165,6 +183,8 @@ def list_sources(kind: SourceKind | None = None) -> list[SourceOut]:
 def add_source(body: AddSourceIn) -> SourceOut:
     registry = get_workspace_registry()
     path = Path(body.path)
+    if not folders.is_allowed(path):
+        raise HTTPException(403, "Your account can't add data from this folder.")
     if not path.is_dir():
         raise HTTPException(422, f"Not a reachable directory: {body.path}")
 
@@ -246,9 +266,7 @@ def set_map_crs_endpoint(source_id: str, body: MapCrsIn) -> SourceOut:
     from ecosim.ingestion.spatial_pipeline import clear_materialized
 
     registry = get_workspace_registry()
-    source = registry.get(source_id)
-    if source is None:
-        raise HTTPException(404, f"Unknown data source: {source_id}")
+    source = _changeable(registry, source_id)
     map_crs = body.map_crs.strip() if body.map_crs else None
     if map_crs:
         try:
@@ -274,9 +292,7 @@ def rescan_source_endpoint(source_id: str) -> dict:
     the ONLY way to refresh a source's cached data: the app never decides on
     its own that a source's raw data changed."""
     registry = get_workspace_registry()
-    source = registry.get(source_id)
-    if source is None:
-        raise HTTPException(404, f"Unknown data source: {source_id}")
+    source = _changeable(registry, source_id)
     running = get_running_activation()
     if running is not None:
         raise HTTPException(
@@ -334,8 +350,7 @@ def remove_source(source_id: str) -> dict:
     ``catalog.duckdb`` view never outlives the deleted cache. Never touches
     the raw source directory itself."""
     registry = get_workspace_registry()
-    if registry.get(source_id) is None:
-        raise HTTPException(404, f"Unknown data source: {source_id}")
+    _changeable(registry, source_id)
     running = get_running_activation()
     if running is not None and running.source_id == source_id:
         # Deleting a source's cache out from under a background thread
@@ -360,15 +375,19 @@ def browse(path: str | None = None, zip: bool = False) -> BrowseOut:
     ``_DRIVES`` sentinel -- the frontend always shows a "This PC" shortcut
     for it, not just via repeated "up" clicks from wherever browsing is.
     """
-    root_override = os.environ.get("ECOSIM_BROWSE_ROOT")
-    allowed_root = Path(root_override).resolve() if root_override else None
+    # A server: the whole data folder, or a tester's own (core/folders.py).
+    allowed_root = folders.allowed_root()
     on_windows = os.name == "nt"
 
-    if path == _DRIVES:
-        if allowed_root is not None:
-            raise HTTPException(403, "Path is outside the allowed browse root")
-        return BrowseOut(path="This PC", parent=None, entries=_list_windows_drives(), is_drives_list=True)
+    has_drives = on_windows and allowed_root is None
 
+    if path == _DRIVES and has_drives:
+        return BrowseOut(path="This PC", parent=None, entries=_list_windows_drives(),
+                         is_drives_list=True, has_drives=True)
+
+    # No drive list here (a server, or not Windows): "This PC" means the top.
+    if path == _DRIVES:
+        path = None
     target = Path(path).resolve() if path else (allowed_root or Path.home())
     if allowed_root is not None:
         try:
@@ -377,6 +396,8 @@ def browse(path: str | None = None, zip: bool = False) -> BrowseOut:
             raise HTTPException(403, "Path is outside the allowed browse root") from None
 
     if not target.is_dir():
+        if target == allowed_root:
+            raise HTTPException(404, "Your data folder isn't set up yet -- ask the administrator.")
         raise HTTPException(404, f"Not a directory: {target}")
 
     try:
@@ -403,7 +424,7 @@ def browse(path: str | None = None, zip: bool = False) -> BrowseOut:
         parent_str = None
     else:
         parent_str = str(parent)
-    return BrowseOut(path=str(target), parent=parent_str, entries=entries)
+    return BrowseOut(path=str(target), parent=parent_str, entries=entries, has_drives=has_drives)
 
 
 @router.post("/sources/{source_id}/identify")
@@ -414,9 +435,7 @@ def identify_source(source_id: str) -> SourceOut:
     of each CSV/TXT file and skips files that are only in the cloud: about
     25 s for ~580k files, well under a second for one model run."""
     registry = get_workspace_registry()
-    source = registry.get(source_id)
-    if source is None:
-        raise HTTPException(404, f"Unknown data source: {source_id}")
+    source = _changeable(registry, source_id)
     if not source.path.is_dir():
         raise HTTPException(422, f"The folder is not reachable: {source.path}")
     registry.set_models(source_id, identify(source.path, source.kind))
