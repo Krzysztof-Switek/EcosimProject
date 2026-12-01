@@ -11,13 +11,16 @@ git pull --ff-only
 export UV_PYTHON_INSTALL_DIR=/srv/ecosim/python
 UV="${UV:-$(command -v uv || echo /srv/ecosim/bin/uv)}"
 
-# Backend: Python env with the app's dependencies.
+# Backend: Python env with the app's dependencies, maps included (rasterio).
 [ -d .venv ] || "$UV" venv --python 3.12 .venv
-"$UV" pip install --python .venv/bin/python -e backend
+"$UV" pip install --python .venv/bin/python -e "backend[spatial]"
 
 # Frontend: static build served by nginx.
-(cd frontend && npm ci && npm run build)
+(cd frontend && npm ci --no-audit --no-fund && npm run build)
 
 sudo systemctl restart ecosim
-sleep 3
+for _ in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+  sleep 1
+done
 curl -fsS http://127.0.0.1:8000/health && echo " -- API up"

@@ -8,7 +8,8 @@ zalogowaniu (`backend/ecosim/core/auth.py`), dwie role:
 - **tester** — przeglądanie, liczenie, eksport, zapisywanie obszarów; bez zmian w źródłach
   danych i paczkach (kafelki wyszarzone, API odpowiada 403).
 
-Serwer MIR: IP 153.19.105.85, SSH spoza sieci MIR tylko przez VPN. Certyfikat od IT:
+Serwer MIR: IP 153.19.105.85, **Ubuntu 24.04 LTS** (4 vCPU, 15 GB RAM), firewall: **firewalld**
+(strefa `public`, ufw wyłączony), SSH spoza sieci MIR tylko przez VPN. Certyfikat od IT:
 `/etc/pki/tls/certs/mir2026all.pem`, klucz `/etc/pki/tls/certs/mir2026.pem` (już wpisane w
 `nginx-ecosim.conf` — certbot niepotrzebny).
 
@@ -21,8 +22,9 @@ Serwer MIR: IP 153.19.105.85, SSH spoza sieci MIR tylko przez VPN. Certyfikat od
 
 ## Najszybciej: jeden skrypt z tego komputera
 
-`install.sh` robi kroki 1–8 poniżej (rozpoznaje RHEL/Rocky/Alma albo Ubuntu, można go
-uruchamiać ponownie). Z Windows, przy skrócie `ecosim-mir` w `~/.ssh/config` (klucz
+`install.sh` robi kroki 1–8 poniżej (rozpoznaje Ubuntu albo RHEL/Rocky/Alma, można go
+uruchamiać ponownie). Nie rusza sshd, certyfikatu ani klucza TLS, istniejącego
+`/etc/ecosim/ecosim.env`, kont ani danych; firewall dostaje tylko `http`/`https`, bez `--reload`. Z Windows, przy skrócie `ecosim-mir` w `~/.ssh/config` (klucz
 `id_ed25519_ecosim_mir`; spoza sieci MIR najpierw VPN):
 
 ```powershell
@@ -52,8 +54,8 @@ sudo firewall-cmd --list-services 2>/dev/null || sudo ufw status 2>/dev/null
 sudo dnf install -y nginx git curl tar policycoreutils-python-utils
 sudo dnf module install -y nodejs:20      # Node tylko do zbudowania frontendu
 
-# Ubuntu / Debian (zamiast powyższego)
-# sudo apt update && sudo apt install -y nginx git curl   + Node 20 z NodeSource
+# Ubuntu 24.04 (zamiast powyższego) -- Node 18 z Ubuntu wystarcza (Vite 5)
+# sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx git curl nodejs npm
 ```
 
 ## 2. Użytkownik, katalogi, uv
@@ -77,9 +79,6 @@ sudo cp /srv/ecosim/app/deploy/ecosim.env.example /etc/ecosim/ecosim.env
 sudo cp /srv/ecosim/app/deploy/ecosim.service /etc/systemd/system/
 sudo cp /srv/ecosim/app/deploy/nginx-ecosim.conf /etc/nginx/conf.d/ecosim.conf    # RHEL
 #  Ubuntu: sudo cp ... /etc/nginx/sites-available/ecosim && sudo ln -s ../sites-available/ecosim /etc/nginx/sites-enabled/
-
-# klucz TLS czytelny tylko dla roota (nginx czyta go przy starcie jako root)
-sudo chmod 600 /etc/pki/tls/certs/mir2026.pem
 
 # restart usługi bez hasła -- dla deploy.sh
 echo 'ecosim ALL=(root) NOPASSWD: /usr/bin/systemctl restart ecosim' | sudo tee /etc/sudoers.d/ecosim
@@ -117,11 +116,13 @@ ecosim_cli auth status                           # lista kont
 
 ## 7. Firewall
 
-IT wystawiło serwer na zewnątrz; na samym serwerze trzeba jeszcze otworzyć 80 i 443:
+IT wystawiło serwer na zewnątrz; na samym serwerze trzeba jeszcze otworzyć 80 i 443.
+Na serwerze MIR działa firewalld (także na Ubuntu) -- **nie** włączać ufw obok niego i nie
+robić `--reload` (zrzuciłby reguły dodane bez `--permanent`, w tym być może SSH):
 
 ```bash
-sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload   # RHEL
-# Ubuntu: sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
+sudo firewall-cmd --add-service=http --add-service=https               # od razu
+sudo firewall-cmd --permanent --add-service=http --add-service=https   # po restarcie
 ```
 
 ## 8. Sprawdzenie
@@ -140,9 +141,9 @@ kopiuje się do `/srv/ecosim/data` (WinSCP albo `rsync`), potem w aplikacji (kon
 z Windows mapy z OneDrive muszą być pobrane na dysk („Zawsze zachowuj na tym urządzeniu”),
 inaczej WinSCP wyśle puste pliki-zaślepki albo przerwie kopiowanie.
 
-```bash
-sudo chown -R ecosim:ecosim /srv/ecosim/data    # po wgraniu przez konto kswitek
-```
+Folder ma grupę `ecosim` i bit setgid, a `install.sh` dodaje konto instalującego do grupy
+`ecosim` (działa po ponownym zalogowaniu), więc pliki wgrane przez `kswitek` usługa czyta bez
+`chown`.
 
 ## Aktualizacja
 
@@ -159,5 +160,38 @@ sudo -u ecosim bash -c 'cd /srv/ecosim/app && bash deploy/deploy.sh'
 - Limit: 5 nieudanych logowań z jednego adresu na 15 minut.
 - `ECOSIM_BROWSE_ROOT`: przeglądarka folderów w aplikacji widzi tylko `/srv/ecosim/data`.
 - `ECOSIM_DISABLE_R=1`: analizy R wyłączone (skrypt R działałby z prawami serwera).
-- systemd: usługa może pisać tylko do `/srv/ecosim/profile`.
+- systemd: usługa może pisać tylko do `/srv/ecosim/profile` (prawa 750, tylko `ecosim`).
+- Klucz TLS od IT (`mir2026.pem`) ma prawa 644 -- czytelny dla każdego konta na serwerze.
+  nginx czyta go jako root, więc wystarczy `sudo chmod 600 /etc/pki/tls/certs/mir2026.pem`;
+  skrypt tego nie robi (to plik IT) -- do uzgodnienia z IT.
+- Certyfikat `*.mir.gdynia.pl` jest ważny do **8.01.2027**: po wymianie przez IT tylko
+  `sudo systemctl reload nginx`.
 - Wszyscy zalogowani dzielą jeden profil (aktywne źródło danych, zapisane obszary).
+
+## Wycofanie (gdyby coś poszło nie tak)
+
+Instalacja niczego nie nadpisuje poza własnymi plikami, więc wycofanie to ich usunięcie.
+Od najlżejszego:
+
+```bash
+# 1. Wyłączyć stronę, zostawić wszystko inne (SSH i reszta serwera bez zmian)
+sudo systemctl disable --now ecosim
+sudo rm /etc/nginx/sites-enabled/ecosim && sudo nginx -t && sudo systemctl reload nginx
+
+# 2. Zamknąć porty
+sudo firewall-cmd --remove-service=http --remove-service=https
+sudo firewall-cmd --permanent --remove-service=http --remove-service=https
+
+# 3. Usunąć całą instalację (dane w /srv/ecosim/data też -- najpierw skopiować, jeśli potrzebne)
+sudo rm -f /etc/systemd/system/ecosim.service /etc/sudoers.d/ecosim            /etc/nginx/sites-available/ecosim && sudo systemctl daemon-reload
+sudo rm -rf /etc/ecosim /srv/ecosim
+sudo userdel -r ecosim; sudo gpasswd -d kswitek ecosim 2>/dev/null; sudo groupdel ecosim 2>/dev/null
+sudo apt-get remove -y nginx nginx-common nodejs npm && sudo apt-get autoremove -y   # opcjonalnie
+```
+
+Powrót do poprzedniej wersji aplikacji (bez wycofywania instalacji):
+
+```bash
+sudo -u ecosim -H bash -c 'cd /srv/ecosim/app && git log --oneline -5 && git checkout <commit>'
+sudo systemctl restart ecosim     # frontend: + (cd frontend && npm run build) jako ecosim
+```
