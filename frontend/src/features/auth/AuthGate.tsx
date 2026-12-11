@@ -31,7 +31,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     check();
-    const onSignedOut = () => setStatus((s) => (s?.enabled ? { enabled: true, user: null, role: null } : s));
+    const onSignedOut = () => setStatus((s) => (s?.enabled ? SIGNED_OUT : s));
     window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
     return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
   }, [check]);
@@ -52,9 +52,95 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (status.enabled && !status.user) return <LoginPage onSignedIn={setStatus} />;
 
   const signOut = () => {
-    void api.logout().finally(() => setStatus({ enabled: true, user: null, role: null }));
+    void api.logout().finally(() => setStatus(SIGNED_OUT));
   };
+  if (status.enabled && status.must_change_password) {
+    return <NewPasswordPage user={status.user ?? ""} onChanged={setStatus} onSignOut={signOut} />;
+  }
   return <AuthContext.Provider value={status.enabled ? { status, signOut } : null}>{children}</AuthContext.Provider>;
+}
+
+const SIGNED_OUT: AuthStatus = { enabled: true, user: null, role: null, must_change_password: false };
+const MIN_PASSWORD = 10; // backend core/auth.py MIN_PASSWORD
+
+/** After signing in with a temporary password (backend: must_change): set a
+ * new one before anything else -- the server refuses every other call. */
+function NewPasswordPage({
+  user,
+  onChanged,
+  onSignOut,
+}: {
+  user: string;
+  onChanged: (s: AuthStatus) => void;
+  onSignOut: () => void;
+}) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const problem =
+    next && next.length < MIN_PASSWORD
+      ? `At least ${MIN_PASSWORD} characters.`
+      : repeat && next !== repeat
+        ? "The two new passwords differ."
+        : null;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      onChanged(await api.changePassword(current, next));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="login">
+      <form className="login__card" onSubmit={submit}>
+        <h1 className="login__title">Set a new password</h1>
+        <p className="muted login__subtitle">
+          Signed in as {user} with a temporary password. Choose your own to continue.
+        </p>
+        <input type="text" autoComplete="username" value={user} readOnly hidden />
+        <label className="login__field">
+          <span>Temporary password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            autoFocus
+          />
+        </label>
+        <label className="login__field">
+          <span>New password ({MIN_PASSWORD}+ characters)</span>
+          <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+        </label>
+        <label className="login__field">
+          <span>New password again</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={repeat}
+            onChange={(e) => setRepeat(e.target.value)}
+          />
+        </label>
+        {(problem || error) && <div className="error">{problem ?? error}</div>}
+        <button className="btn" type="submit" disabled={busy || !current || !next || next !== repeat || !!problem}>
+          {busy ? "Saving…" : "Save and continue"}
+        </button>
+        <button className="btn btn--ghost" type="button" onClick={onSignOut}>
+          Sign out
+        </button>
+      </form>
+    </div>
+  );
 }
 
 function LoginPage({ onSignedIn }: { onSignedIn: (s: AuthStatus) => void }) {

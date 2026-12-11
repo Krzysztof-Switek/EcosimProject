@@ -368,6 +368,8 @@ export interface AuthStatus {
   user: string | null;
   /** "admin": the shared data and reference areas; "superuser"/"tester": data of their own (core/auth.py). */
   role: "admin" | "superuser" | "tester" | null;
+  /** Signed in with a temporary password: only setting a new one is allowed. */
+  must_change_password: boolean;
 }
 
 /** One area x group/fleet x year of a zonal summary (backend regions/zonal.py). */

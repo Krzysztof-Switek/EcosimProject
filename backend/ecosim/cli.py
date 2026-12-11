@@ -195,19 +195,31 @@ app.add_typer(auth_app, name="auth")
 
 
 @auth_app.command("set-user")
-def auth_set_user(username: str, role: str = typer.Option("tester", help="admin (shared data), superuser (own data, sees all folders) or tester (own data, own folder)")) -> None:
+def auth_set_user(
+    username: str,
+    role: str = typer.Option("tester", help="admin (shared data), superuser (own data, sees all folders) or tester (own data, own folder)"),
+    temporary: bool = typer.Option(False, "--temporary", help="The user must set a new password at the next sign-in."),
+    generate: bool = typer.Option(False, "--generate", help="Make up a random password and print it once (implies --temporary)."),
+) -> None:
     """Add an account or set its password/role (the password is asked here,
     never on the command line). The first account must be an admin; that
     turns signing in on."""
     from ecosim.core import auth
 
-    password = typer.prompt("Password (10+ characters)", hide_input=True, confirmation_prompt=True)
+    if generate:
+        password, temporary = auth.generate_password(), True
+    else:
+        password = typer.prompt("Password (10+ characters)", hide_input=True, confirmation_prompt=True)
     try:
-        auth.set_user(username, password, role)
+        auth.set_user(username, password, role, must_change=temporary)
     except ValueError as exc:
         typer.echo(str(exc))
         raise typer.Exit(1) from exc
     typer.echo(f"Account {username} ({role}) saved in {auth.auth_path()}.")
+    if generate:
+        typer.echo(f"Temporary password for {username}: {password}")
+    if temporary:
+        typer.echo(f"{username} will be asked to set a new password at the next sign-in.")
     _ensure_folders()
 
 
@@ -258,7 +270,7 @@ def auth_status() -> None:
         where = ""
         if root is not None:
             where = f"  data: {root / folders.SHARED_FOLDER if a.role == 'admin' else folders.user_folder(root, a.username)}"
-        typer.echo(f"  {a.username}  ({a.role}){where}")
+        typer.echo(f"  {a.username}  ({a.role}){'  [temporary password]' if a.must_change else ''}{where}")
 
 
 @auth_app.command("disable")

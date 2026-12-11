@@ -319,6 +319,8 @@ export const api = {
   authStatus: () => getJson<AuthStatus>("/auth/status"),
   login: (username: string, password: string) => postJson<AuthStatus>("/auth/login", { username, password }),
   logout: () => postJson<AuthStatus>("/auth/logout"),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    postJson<AuthStatus>("/auth/password", { current_password: currentPassword, new_password: newPassword }),
   artifactUrl: (jobId: string, path: string) =>
     `${BASE}/analyses/jobs/${encodeURIComponent(jobId)}/artifact/${path}`,
 };

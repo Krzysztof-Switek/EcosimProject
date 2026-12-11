@@ -57,7 +57,7 @@ def test_session_token_signed_expiring_and_tied_to_password():
 
 
 def test_open_without_setup(client):
-    assert client.get("/auth/status").json() == {"enabled": False, "user": None, "role": None}
+    assert client.get("/auth/status").json() == {"enabled": False, "user": None, "role": None, "must_change_password": False}
     assert client.get("/areas").status_code == 200
 
 
@@ -77,7 +77,7 @@ def test_login_flow(client):
     r = _login(client, "admin", ADMIN_PW)
     assert r.status_code == 200 and "httponly" in r.headers["set-cookie"].lower()
     assert "samesite=strict" in r.headers["set-cookie"].lower()
-    assert client.get("/auth/status").json() == {"enabled": True, "user": "admin", "role": "admin"}
+    assert client.get("/auth/status").json() == {"enabled": True, "user": "admin", "role": "admin", "must_change_password": False}
     assert client.get("/areas").status_code == 200
     client.post("/auth/logout")
     assert client.get("/areas").status_code == 401
@@ -94,6 +94,30 @@ def test_tester_can_look_but_not_change_the_setup(client):
     assert client.delete("/regions/packs/x").status_code == 403
     assert client.post("/regions/packs", json={"path": "/"}).status_code == 403
 
+
+
+def test_temporary_password_must_be_changed_first(client):
+    auth.set_user("admin", ADMIN_PW, "admin")
+    temp = auth.generate_password()
+    assert len(temp) >= auth.MIN_PASSWORD
+    auth.set_user("MaciekT", temp, "superuser", must_change=True)
+    assert auth.load_config().account("MaciekT").must_change
+    assert _login(client, "MaciekT", temp).json()["must_change_password"] is True
+    assert client.get("/areas").status_code == 403  # nothing else until it's changed
+    change = lambda cur, new: client.post("/auth/password", json={"current_password": cur, "new_password": new})
+    assert change("wrong-password", "brand-new-password").status_code == 403
+    assert change(temp, "short").status_code == 422
+    assert change(temp, temp).status_code == 422
+    r = change(temp, "brand-new-password")
+    assert r.status_code == 200 and r.json()["must_change_password"] is False
+    assert client.get("/areas").status_code == 200  # the new session cookie works
+    cfg = auth.load_config()
+    assert not cfg.account("MaciekT").must_change and cfg.account("MaciekT").role == "superuser"
+    client.post("/auth/logout")
+    assert _login(client, "MaciekT", temp).status_code == 401
+    assert _login(client, "MaciekT", "brand-new-password").status_code == 200
+    client.post("/auth/logout")
+    assert client.post("/auth/password", json={"current_password": "x", "new_password": "y" * 12}).status_code == 401
 
 
 def test_browse_root_has_no_drive_list(client, tmp_path, monkeypatch):

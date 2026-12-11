@@ -23,7 +23,9 @@ API's session middleware).
 
 Session: an HMAC-signed cookie (``ecosim_session``: user, a fingerprint of
 their password hash, expiry), HttpOnly, SameSite=Strict, Secure behind HTTPS.
-A new password or a removed account ends that account's sessions. Failed
+A new password or a removed account ends that account's sessions. An account
+set with a temporary password (``must_change``) can only change it
+(``change_password``) until it does. Failed
 sign-ins are limited per client address (``_MAX_FAILURES`` in
 ``_FAILURE_WINDOW_S``).
 """
@@ -62,6 +64,7 @@ class Account:
     username: str
     password_hash: str
     role: str
+    must_change: bool = False  # temporary password: change it before anything else
 
 
 @dataclass(frozen=True)
@@ -86,7 +89,8 @@ def load_config() -> AuthConfig | None:
     if not path.exists():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    accounts = tuple(Account(a["username"], a["password_hash"], a["role"]) for a in data.get("accounts", []))
+    accounts = tuple(Account(a["username"], a["password_hash"], a["role"], bool(a.get("must_change")))
+                     for a in data.get("accounts", []))
     return AuthConfig(data["secret"], accounts)
 
 
@@ -152,7 +156,8 @@ def _write(secret: str, accounts: list[Account]) -> None:
     path = auth_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"secret": secret, "accounts": [
-        {"username": a.username, "password_hash": a.password_hash, "role": a.role} for a in accounts]}
+        {"username": a.username, "password_hash": a.password_hash, "role": a.role,
+         **({"must_change": True} if a.must_change else {})} for a in accounts]}
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
     try:
@@ -162,22 +167,48 @@ def _write(secret: str, accounts: list[Account]) -> None:
     os.replace(tmp, path)
 
 
-def set_user(username: str, password: str, role: str) -> None:
+MIN_PASSWORD = 10
+
+
+def set_user(username: str, password: str, role: str, *, must_change: bool = False) -> None:
     """Add an account, or set an existing one's password and role (which
-    ends its sessions)."""
+    ends its sessions). ``must_change``: a temporary password, to be changed
+    at the next sign-in."""
     username = username.strip()
     if not _USERNAME.fullmatch(username):
         raise ValueError("User name: up to 32 letters, digits, '.', '_' or '-' (no spaces, no Polish letters).")
     if role not in ROLES:
         raise ValueError(f"Role must be one of: {', '.join(ROLES)}.")
-    if len(password) < 10:
-        raise ValueError("Use a password of at least 10 characters.")
+    if len(password) < MIN_PASSWORD:
+        raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters.")
     cfg = load_config()
     accounts = [a for a in (cfg.accounts if cfg else ()) if a.username != username]
     if role != "admin" and not any(a.role == "admin" for a in accounts):
         raise ValueError("Set up an administrator first (--role admin).")
-    accounts.append(Account(username, hash_password(password), role))
+    accounts.append(Account(username, hash_password(password), role, must_change))
     _write(cfg.secret if cfg else secrets.token_hex(32), accounts)
+
+
+def generate_password() -> str:
+    """A random temporary password, easy to type: 4 groups of 4 (no 0/O/1/l/I)."""
+    alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
+
+
+def change_password(username: str, current_password: str, new_password: str) -> Account:
+    """The signed-in user's own change: needs the current password; clears
+    ``must_change``. Returns the updated account (its old sessions end)."""
+    cfg = load_config()
+    account = cfg.account(username) if cfg else None
+    if account is None or not verify_password(current_password, account.password_hash):
+        raise PermissionError("The current password is wrong.")
+    if len(new_password) < MIN_PASSWORD:
+        raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters.")
+    if new_password == current_password:
+        raise ValueError("Choose a password different from the current one.")
+    updated = Account(username, hash_password(new_password), account.role, False)
+    _write(cfg.secret, [updated if a.username == username else a for a in cfg.accounts])
+    return updated
 
 
 def remove_user(username: str) -> bool:

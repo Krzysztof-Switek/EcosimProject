@@ -47,6 +47,8 @@ def create_app() -> FastAPI:
         account = auth.current_account(request)
         if account is None:
             return JSONResponse(status_code=401, content={"detail": "Sign in first."})
+        if account.must_change:  # temporary password: only /auth/password until it's changed
+            return JSONResponse(status_code=403, content={"detail": "Set a new password first."})
         if account.role != "admin" and auth_core.admin_only(request.method, request.url.path):
             return JSONResponse(status_code=403, content={"detail": "Only an administrator can do this."})
         with auth_core.acting_as(account):  # its own profile (core/workspace.py)
@@ -114,7 +116,7 @@ def create_app() -> FastAPI:
     return app
 
 
-_OPEN_PATHS = {"/health", "/auth/status", "/auth/login", "/auth/logout"}
+_OPEN_PATHS = {"/health", "/auth/status", "/auth/login", "/auth/logout", "/auth/password"}
 
 
 app = create_app()

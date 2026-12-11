@@ -118,6 +118,8 @@ ecosim_cli() { sudo -u ecosim bash -c "set -a; . /etc/ecosim/ecosim.env; cd /srv
 ecosim_cli auth set-user admin --role admin
 ecosim_cli auth set-user Maciek --role superuser
 ecosim_cli auth set-user sweden --role tester    # konto(a) testerów
+ecosim_cli auth set-user <login> --role tester --generate      # losowe hasło tymczasowe, wypisane raz;
+                                                 # zmiana obowiązkowa przy pierwszym logowaniu (--temporary: własne hasło tymczasowe)
 ecosim_cli auth status                           # lista kont i ich folderów
 ecosim_cli auth folders                          # foldery dla kont założonych wcześniej
 ```
