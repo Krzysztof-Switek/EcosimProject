@@ -162,28 +162,51 @@ def test_activate_source_reports_mixed_for_ordinary_single_run(tmp_path):
     assert registry.get(source.id).data_kind == "mixed"
 
 
-def test_big_monte_carlo_scenario_is_written_in_parts(tmp_path, monkeypatch):
-    """A Monte Carlo scenario holds every run's rows; past _FLUSH_ROWS they go
-    to disk in parts (308 real runs took 15+ GB of RAM in one piece), and a
-    rescan that writes fewer parts leaves none of the old ones behind."""
+def test_big_monte_carlo_scenario_is_written_in_goes(tmp_path, monkeypatch):
+    """A Monte Carlo scenario holds every run's rows; past _FLUSH_ROWS they're
+    appended to the dataset's one file in row groups (308 real runs took 15+ GB
+    of RAM in one piece; thousands of part files made queries ~30x slower).
+    Part files from the build that split datasets into files are removed."""
+    import pyarrow.parquet as pq
+
     import ecosim.ingestion.pipeline as pipeline
-    from ecosim.core.db import parquet_scan
-    import duckdb
 
     for i in range(1, 6):
         _write_run_csv(tmp_path, f"Sample_{i:05d}")
     settings = Settings(output_raw_dir=tmp_path, store_dir=tmp_path / "store")
     slice_dir = settings.timeseries_dir / "scenario=test_scenario/domain=output/variable=biomass/freq=annual"
+    slice_dir.mkdir(parents=True)
+    (slice_dir / "part-0001.parquet").write_bytes(b"stale")
 
-    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 8)  # 4 rows per run: a part every 2 runs
+    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 8)  # 4 rows per run: a go every 2 runs
     report = run_ingest(settings)
-    assert sorted(p.name for p in slice_dir.glob("*.parquet")) == [
-        "part-0001.parquet", "part-0002.parquet", "part.parquet"]
+    assert [p.name for p in slice_dir.iterdir()] == ["part.parquet"]
     assert report.datasets_written == 1 and report.rows_written == 20
-    rows = duckdb.sql(f"SELECT count(*), count(DISTINCT run_id) FROM {parquet_scan([settings.timeseries_dir])}").fetchone()
-    assert rows == (20, 5)
+    assert pq.ParquetFile(slice_dir / "part.parquet").metadata.num_row_groups == 3
+    df = pd.read_parquet(slice_dir / "part.parquet")
+    assert len(df) == 20 and df["run_id"].nunique() == 5
 
-    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 1_000_000)
+
+def test_failed_scan_keeps_the_previous_files(tmp_path, monkeypatch):
+    import ecosim.ingestion.pipeline as pipeline
+
+    for i in range(1, 4):
+        _write_run_csv(tmp_path, f"Sample_{i:05d}")
+    settings = Settings(output_raw_dir=tmp_path, store_dir=tmp_path / "store")
     run_ingest(settings)
-    assert [p.name for p in slice_dir.glob("*.parquet")] == ["part.parquet"]
-    assert len(pd.read_parquet(slice_dir / "part.parquet")) == 20
+    slice_dir = settings.timeseries_dir / "scenario=test_scenario/domain=output/variable=biomass/freq=annual"
+    before = (slice_dir / "part.parquet").read_bytes()
+
+    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 4)
+    monkeypatch.setattr(pipeline, "_PROGRESS_EVERY", 2)
+    cancel = __import__("threading").Event()
+
+    def cancel_once_writing(stage, done, total):  # after the first go was appended
+        if stage == "output":
+            cancel.set()
+
+    with pytest.raises(pipeline.IngestCancelled):
+        run_ingest(settings, on_progress=cancel_once_writing, cancel_event=cancel)
+    assert not (slice_dir / "part.parquet.tmp").exists()
+    assert [p.name for p in slice_dir.iterdir()] == ["part.parquet"]
+    assert (slice_dir / "part.parquet").read_bytes() == before

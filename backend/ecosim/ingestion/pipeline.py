@@ -57,7 +57,7 @@ from ecosim.ingestion.parsers.age_structure_csv import parse_age_structure_csv
 from ecosim.ingestion.parsers.ecoind_csv import parse_ecoind_csv
 from ecosim.ingestion.parsers.ecosim_csv import UnsupportedCsvShape, parse_ecosim_csv, read_header
 from ecosim.ingestion.parsers.trend_csv import parse_trend_csv
-from ecosim.ingestion.store import write_dataset
+from ecosim.ingestion.store import DatasetWriters, write_dataset
 
 
 class IngestCancelled(Exception):
@@ -235,7 +235,7 @@ class OutputRun:
 _PROGRESS_EVERY = 200  # throttle: report every N files, not every single one
 # Write a scenario's datasets out once this many rows are held in memory: a
 # Monte Carlo scenario holds every run's rows (308 runs took 15+ GB of RAM in
-# one piece and the server ran out), so it's written in parts instead.
+# one piece and the server ran out), so it's appended to its files in goes.
 _FLUSH_ROWS = 1_000_000
 
 
@@ -409,54 +409,59 @@ def run_ingest(
         model_id, model_label = output_model[scenario_id]
         is_multi_run = output_multi_run.get(scenario_id, False)
         buckets: dict[tuple, list[pd.DataFrame]] = defaultdict(list)
-        parts: dict[tuple, int] = {}
+        writers = DatasetWriters(settings.timeseries_dir)
         held = 0  # rows in buckets
-        for csv_path in csv_paths:
-            try:
-                run_id = (
-                    output_run_roots[scenario_id][str(csv_path.parent.relative_to(settings.output_raw_dir))]
-                    if is_multi_run else None
-                )
-                meta, df = parse_ecosim_csv(
-                    csv_path, scenario=scenario_id,
-                    model=model_id, model_name=model_label, run_id=run_id,
-                )
-                report.files_read += 1
-                if not df.empty:
-                    buckets[(meta.variable, meta.freq)].append(df)
-                    held += len(df)
-            except UnsupportedCsvShape:
-                # No "Data," section: the ECOIND indicator table or a region
-                # age-structure table; anything else is a known-unsupported
-                # shape, counted separately, never in `errors`.
-                for parse in (parse_ecoind_csv, parse_age_structure_csv):
-                    try:
-                        for variable, freq, df in parse(
-                            csv_path, scenario=scenario_id,
-                            model=model_id, model_name=model_label, run_id=run_id,
-                        ):
-                            buckets[(variable, freq)].append(df)
-                            held += len(df)
-                        report.files_read += 1
-                        break
-                    except UnsupportedCsvShape:
-                        continue
-                else:
-                    report.skipped_unsupported += 1
-            except OSError as exc:
-                report.errors.append(describe_read_error(exc, csv_path, settings.output_raw_dir))
-            except Exception as exc:  # noqa: BLE001 - collect and continue
-                report.errors.append(f"{csv_path.name}: {exc}")
-            done += 1
-            if held >= _FLUSH_ROWS:
-                _flush(buckets, settings, report, parts)
-                held = 0
-            if done % _PROGRESS_EVERY == 0:
-                if on_progress is not None:
-                    on_progress("output", done, output_total)
-                if cancel_event is not None and cancel_event.is_set():
-                    raise IngestCancelled()
-        _flush(buckets, settings, report, parts)
+        try:
+            for csv_path in csv_paths:
+                try:
+                    run_id = (
+                        output_run_roots[scenario_id][str(csv_path.parent.relative_to(settings.output_raw_dir))]
+                        if is_multi_run else None
+                    )
+                    meta, df = parse_ecosim_csv(
+                        csv_path, scenario=scenario_id,
+                        model=model_id, model_name=model_label, run_id=run_id,
+                    )
+                    report.files_read += 1
+                    if not df.empty:
+                        buckets[(meta.variable, meta.freq)].append(df)
+                        held += len(df)
+                except UnsupportedCsvShape:
+                    # No "Data," section: the ECOIND indicator table or a region
+                    # age-structure table; anything else is a known-unsupported
+                    # shape, counted separately, never in `errors`.
+                    for parse in (parse_ecoind_csv, parse_age_structure_csv):
+                        try:
+                            for variable, freq, df in parse(
+                                csv_path, scenario=scenario_id,
+                                model=model_id, model_name=model_label, run_id=run_id,
+                            ):
+                                buckets[(variable, freq)].append(df)
+                                held += len(df)
+                            report.files_read += 1
+                            break
+                        except UnsupportedCsvShape:
+                            continue
+                    else:
+                        report.skipped_unsupported += 1
+                except OSError as exc:
+                    report.errors.append(describe_read_error(exc, csv_path, settings.output_raw_dir))
+                except Exception as exc:  # noqa: BLE001 - collect and continue
+                    report.errors.append(f"{csv_path.name}: {exc}")
+                done += 1
+                if held >= _FLUSH_ROWS:
+                    _flush(buckets, settings, report, writers)
+                    held = 0
+                if done % _PROGRESS_EVERY == 0:
+                    if on_progress is not None:
+                        on_progress("output", done, output_total)
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise IngestCancelled()
+            _flush(buckets, settings, report, writers)
+        except BaseException:
+            writers.abort()
+            raise
+        writers.close()
     if on_progress is not None and output_total:
         on_progress("output", output_total, output_total)
 
@@ -502,18 +507,19 @@ def run_ingest(
 
 def _flush(
     buckets: dict[tuple, list[pd.DataFrame]], settings: Settings, report: IngestReport,
-    parts: dict[tuple, int] | None = None,
+    writers: DatasetWriters | None = None,
 ) -> None:
     """Concatenate and write each accumulated (variable, freq) dataset, then drop
-    it. With ``parts`` (one scenario's datasets written in several goes), each
-    go adds the next part of the dataset; a dataset counts once."""
-    for key, frames in buckets.items():
+    it. With ``writers`` (one scenario's datasets written in several goes) each
+    go is appended to the dataset's file; a dataset counts once."""
+    for frames in buckets.values():
         combined = pd.concat(frames, ignore_index=True)
-        part = parts.get(key, 0) if parts is not None else 0
-        write_dataset(combined, settings.timeseries_dir, part)
-        if parts is not None:
-            parts[key] = part + 1
-        if part == 0:
+        if writers is None:
+            write_dataset(combined, settings.timeseries_dir)
+            new = True
+        else:
+            new = writers.write(combined)
+        if new:
             report.datasets_written += 1
         report.rows_written += len(combined)
     buckets.clear()
