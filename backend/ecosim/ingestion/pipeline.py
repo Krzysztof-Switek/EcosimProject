@@ -233,6 +233,10 @@ class OutputRun:
 
 
 _PROGRESS_EVERY = 200  # throttle: report every N files, not every single one
+# Write a scenario's datasets out once this many rows are held in memory: a
+# Monte Carlo scenario holds every run's rows (308 runs took 15+ GB of RAM in
+# one piece and the server ran out), so it's written in parts instead.
+_FLUSH_ROWS = 1_000_000
 
 
 def _discover_output(
@@ -405,6 +409,8 @@ def run_ingest(
         model_id, model_label = output_model[scenario_id]
         is_multi_run = output_multi_run.get(scenario_id, False)
         buckets: dict[tuple, list[pd.DataFrame]] = defaultdict(list)
+        parts: dict[tuple, int] = {}
+        held = 0  # rows in buckets
         for csv_path in csv_paths:
             try:
                 run_id = (
@@ -418,6 +424,7 @@ def run_ingest(
                 report.files_read += 1
                 if not df.empty:
                     buckets[(meta.variable, meta.freq)].append(df)
+                    held += len(df)
             except UnsupportedCsvShape:
                 # No "Data," section: the ECOIND indicator table or a region
                 # age-structure table; anything else is a known-unsupported
@@ -429,6 +436,7 @@ def run_ingest(
                             model=model_id, model_name=model_label, run_id=run_id,
                         ):
                             buckets[(variable, freq)].append(df)
+                            held += len(df)
                         report.files_read += 1
                         break
                     except UnsupportedCsvShape:
@@ -440,12 +448,15 @@ def run_ingest(
             except Exception as exc:  # noqa: BLE001 - collect and continue
                 report.errors.append(f"{csv_path.name}: {exc}")
             done += 1
+            if held >= _FLUSH_ROWS:
+                _flush(buckets, settings, report, parts)
+                held = 0
             if done % _PROGRESS_EVERY == 0:
                 if on_progress is not None:
                     on_progress("output", done, output_total)
                 if cancel_event is not None and cancel_event.is_set():
                     raise IngestCancelled()
-        _flush(buckets, settings, report)
+        _flush(buckets, settings, report, parts)
     if on_progress is not None and output_total:
         on_progress("output", output_total, output_total)
 
@@ -489,12 +500,21 @@ def run_ingest(
     return report
 
 
-def _flush(buckets: dict[tuple, list[pd.DataFrame]], settings: Settings, report: IngestReport) -> None:
-    """Concatenate and write each accumulated (variable, freq) dataset, then drop it."""
-    for frames in buckets.values():
+def _flush(
+    buckets: dict[tuple, list[pd.DataFrame]], settings: Settings, report: IngestReport,
+    parts: dict[tuple, int] | None = None,
+) -> None:
+    """Concatenate and write each accumulated (variable, freq) dataset, then drop
+    it. With ``parts`` (one scenario's datasets written in several goes), each
+    go adds the next part of the dataset; a dataset counts once."""
+    for key, frames in buckets.items():
         combined = pd.concat(frames, ignore_index=True)
-        write_dataset(combined, settings.timeseries_dir)
-        report.datasets_written += 1
+        part = parts.get(key, 0) if parts is not None else 0
+        write_dataset(combined, settings.timeseries_dir, part)
+        if parts is not None:
+            parts[key] = part + 1
+        if part == 0:
+            report.datasets_written += 1
         report.rows_written += len(combined)
     buckets.clear()
 

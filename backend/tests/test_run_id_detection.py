@@ -160,3 +160,30 @@ def test_activate_source_reports_mixed_for_ordinary_single_run(tmp_path):
     assert result.data_kind == "mixed"
     assert result.run_count == 1
     assert registry.get(source.id).data_kind == "mixed"
+
+
+def test_big_monte_carlo_scenario_is_written_in_parts(tmp_path, monkeypatch):
+    """A Monte Carlo scenario holds every run's rows; past _FLUSH_ROWS they go
+    to disk in parts (308 real runs took 15+ GB of RAM in one piece), and a
+    rescan that writes fewer parts leaves none of the old ones behind."""
+    import ecosim.ingestion.pipeline as pipeline
+    from ecosim.core.db import parquet_scan
+    import duckdb
+
+    for i in range(1, 6):
+        _write_run_csv(tmp_path, f"Sample_{i:05d}")
+    settings = Settings(output_raw_dir=tmp_path, store_dir=tmp_path / "store")
+    slice_dir = settings.timeseries_dir / "scenario=test_scenario/domain=output/variable=biomass/freq=annual"
+
+    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 8)  # 4 rows per run: a part every 2 runs
+    report = run_ingest(settings)
+    assert sorted(p.name for p in slice_dir.glob("*.parquet")) == [
+        "part-0001.parquet", "part-0002.parquet", "part.parquet"]
+    assert report.datasets_written == 1 and report.rows_written == 20
+    rows = duckdb.sql(f"SELECT count(*), count(DISTINCT run_id) FROM {parquet_scan([settings.timeseries_dir])}").fetchone()
+    assert rows == (20, 5)
+
+    monkeypatch.setattr(pipeline, "_FLUSH_ROWS", 1_000_000)
+    run_ingest(settings)
+    assert [p.name for p in slice_dir.glob("*.parquet")] == ["part.parquet"]
+    assert len(pd.read_parquet(slice_dir / "part.parquet")) == 20

@@ -1,7 +1,9 @@
 """Write canonical tidy frames to the partitioned Parquet store.
 
-Layout: ``timeseries/scenario=<s>/domain=<d>/variable=<v>/freq=<f>/part.parquet``.
-Each dataset is one file so re-ingesting a scenario only rewrites its slices.
+Layout: ``timeseries/scenario=<s>/domain=<d>/variable=<v>/freq=<f>/part.parquet``,
+plus ``part-0001.parquet``... when a dataset is written in parts (a Monte
+Carlo scenario is too big to hold in memory at once; readers glob
+``*.parquet``). Re-ingesting a scenario only rewrites its slices.
 """
 
 from __future__ import annotations
@@ -26,8 +28,10 @@ def _coerce(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def write_dataset(df: pd.DataFrame, timeseries_dir: Path) -> Path:
-    """Write a single (scenario, domain, variable, freq) slice; return its path."""
+def write_dataset(df: pd.DataFrame, timeseries_dir: Path, part: int = 0) -> Path:
+    """Write a single (scenario, domain, variable, freq) slice, or part ``part``
+    of one; return its path. Part 0 also deletes the slice's other parts (left
+    from an earlier scan), so the slice is exactly what this scan writes."""
     if df.empty:
         raise ValueError("Refusing to write an empty dataset")
     df = _coerce(df)
@@ -42,6 +46,9 @@ def write_dataset(df: pd.DataFrame, timeseries_dir: Path) -> Path:
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     table = pa.Table.from_pandas(df, schema=TIMESERIES_ARROW_SCHEMA, preserve_index=False)
-    out_path = out_dir / "part.parquet"
+    if part == 0:
+        for stale in out_dir.glob("part-*.parquet"):
+            stale.unlink()
+    out_path = out_dir / ("part.parquet" if part == 0 else f"part-{part:04d}.parquet")
     pq.write_table(table, out_path)
     return out_path
