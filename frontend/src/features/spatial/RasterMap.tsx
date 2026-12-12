@@ -320,7 +320,7 @@ export function RasterMap({
       maxBounds: WORLD_BOUNDS,
       maxBoundsViscosity: 1, // a hard edge, not a rubber band
     });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 12,
       noWrap: true, // one world, not copies of it side by side
