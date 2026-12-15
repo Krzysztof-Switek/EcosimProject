@@ -1,3 +1,4 @@
+import { zipSync, type Zippable } from "fflate";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { RegionLayer, RegionPack } from "../../api/types";
@@ -110,8 +111,10 @@ function PackRow({
 export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
   const [token, setToken] = useState(0);
   const packs = useAsync(() => api.regionPacks(), [token]);
-  const [tab, setTab] = useState<"loaded" | "browse" | null>(null);
-  const shownTab = tab ?? (packs.data && packs.data.length > 0 ? "loaded" : "browse");
+  const [tab, setTab] = useState<"loaded" | "computer" | "browse" | null>(null);
+  const shownTab = tab ?? (packs.data && packs.data.length > 0 ? "loaded" : "computer");
+  const [files, setFiles] = useState<File[]>([]);
+  const [uploadName, setUploadName] = useState("");
 
   const [browsePath, setBrowsePath] = useState<string | undefined>(undefined);
   const browse = useAsync(() => api.browse(browsePath, { zip: true }), [browsePath]);
@@ -131,6 +134,35 @@ export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
     try {
       await api.importRegionPack(path, name);
       setNameInput("");
+      setTab("loaded");
+      refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // One .zip goes as it is; loose files (.asc + .prj + .csv legend) are
+  // zipped here first -- the server takes one archive either way.
+  const uploadFromComputer = async () => {
+    if (files.length === 0) return;
+    setBusy("computer");
+    setError(null);
+    try {
+      const single = files.length === 1 && files[0].name.toLowerCase().endsWith(".zip") ? files[0] : null;
+      let body: Blob;
+      if (single) {
+        body = single;
+      } else {
+        const entries: Zippable = {};
+        for (const f of files) entries[f.name] = new Uint8Array(await f.arrayBuffer());
+        body = new Blob([zipSync(entries) as Uint8Array<ArrayBuffer>], { type: "application/zip" });
+      }
+      const filename = single?.name ?? `${files[0].name.replace(/\.[^.]+$/, "")}.zip`;
+      await api.uploadRegionPack(body, uploadName.trim(), filename);
+      setFiles([]);
+      setUploadName("");
       setTab("loaded");
       refresh();
     } catch (err) {
@@ -165,9 +197,9 @@ export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
           area you draw yourself.
         </p>
         <p className="datasource__hint">
-          Choose a folder or a .zip with ESRI ASCII maps (.asc with its .prj): region maps with a .csv legend, or 0/1
-          masks. A copy is kept with your data, so the original can be moved later. Only maps on the same grid as
-          your model are offered in analyses.
+          ESRI ASCII maps (.asc with its .prj): region maps with a .csv legend, or 0/1 masks — from your computer or
+          a folder on the server. A copy is kept with your data. Only maps on the same grid as your model are offered
+          in analyses.
         </p>
       </div>
 
@@ -181,6 +213,12 @@ export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
           Loaded{packs.data && packs.data.length > 0 ? ` (${packs.data.length})` : ""}
         </button>
         <button
+          className={`datasource__tab${shownTab === "computer" ? " is-active" : ""}`}
+          onClick={() => setTab("computer")}
+        >
+          From your computer
+        </button>
+        <button
           className={`datasource__tab${shownTab === "browse" ? " is-active" : ""}`}
           onClick={() => setTab("browse")}
         >
@@ -188,13 +226,53 @@ export function ReferenceAreasPanel({ onChanged }: { onChanged: () => void }) {
         </button>
       </div>
 
+      {shownTab === "computer" && (
+        <section className="datasource__section">
+          <ol className="upload__steps">
+            <li>
+              Choose one <b>.zip</b> with the maps, or the map files themselves: each <b>.asc</b> with its{" "}
+              <b>.prj</b> (and the <b>.csv</b> legend, if there is one). Hold Ctrl to pick several.
+            </li>
+            <li>Give it a name (optional) and click Load.</li>
+          </ol>
+          <div className="datasource__pathrow">
+            <input
+              type="file"
+              multiple
+              className="datasource__pathinput"
+              accept=".zip,.asc,.prj,.csv"
+              onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+              disabled={working}
+            />
+            <input
+              className="datasource__nameinput"
+              placeholder="Name (optional)"
+              value={uploadName}
+              onChange={(e) => setUploadName(e.target.value)}
+              disabled={working}
+            />
+            <button
+              className="btn btn--success"
+              disabled={files.length === 0 || working}
+              onClick={() => void uploadFromComputer()}
+            >
+              {busy === "computer" ? "Reading maps…" : "Load"}
+            </button>
+          </div>
+          {files.length > 1 && (
+            <p className="muted upload__note">{files.map((f) => f.name).join(", ")}</p>
+          )}
+          <p className="muted upload__note">The same name again replaces that set of maps.</p>
+        </section>
+      )}
+
       {shownTab === "loaded" && (
         <section className="datasource__loaded">
           {packs.loading && !packs.data && <p className="muted datasource__loaded-empty">Loading…</p>}
           {packs.error && <div className="error pad">{packs.error}</div>}
           {packs.data?.length === 0 && (
             <p className="muted datasource__loaded-empty">
-              No reference areas loaded yet — switch to “Browse for a folder or .zip” to add some.
+              No reference areas loaded yet — add some “From your computer”.
             </p>
           )}
           {packs.data?.map((pack) => (

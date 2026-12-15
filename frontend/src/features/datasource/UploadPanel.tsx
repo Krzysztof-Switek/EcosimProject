@@ -190,12 +190,20 @@ export function UploadPanel({ onUseFolder }: { onUseFolder: (folder: string) => 
 
   return (
     <section className="datasource__section upload">
-      <p className="muted upload__intro">
-        Pack the model’s data folder into one <b>.zip</b> (7-Zip: right-click the folder → 7-Zip → Add to
-        archive…, format zip; model output shrinks about 5×), then send it here or share it by a link. The
-        server unpacks it into {list?.destination ? <span className="mono">{list.destination}</span> : "your folder"},
-        ready to be added as data.{maxGb ? ` Up to ${maxGb} GB per archive.` : ""} A dropped connection is no
-        problem: the transfer goes on from where it stopped.
+      <ol className="upload__steps">
+        <li>
+          Pack the data folder into one <b>.zip</b> (7-Zip: right-click the folder → 7-Zip → Add to archive… →
+          format zip).
+        </li>
+        <li>
+          Send the .zip below, <i>or</i> paste a share link to it.
+        </li>
+        <li>
+          When it says “Unpacked”, click <b>Use this folder</b>.
+        </li>
+      </ol>
+      <p className="muted upload__note">
+        If the connection drops, the transfer continues where it stopped.{maxGb ? ` Up to ${maxGb} GB per file.` : ""}
       </p>
       {(actionError || listError) && <div className="error datasource__error">{actionError || listError}</div>}
 

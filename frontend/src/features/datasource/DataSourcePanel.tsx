@@ -412,6 +412,15 @@ export function DataSourcePanel({
 
       {tab === "browse" && (
       <section className="datasource__section">
+        {uploads.data?.enabled && (
+          <p className="muted upload__note">
+            Only folders already on the server are listed here. Data on your computer?{" "}
+            <button className="linkbtn" onClick={() => setTab("upload")}>
+              Upload it to the server
+            </button>{" "}
+            first.
+          </p>
+        )}
         <div className="datasource__pathrow">
           <input
             className="datasource__pathinput mono"

@@ -218,6 +218,20 @@ export const api = {
   regionPacks: () => getJson<RegionPack[]>("/regions/packs"),
   importRegionPack: (path: string, name?: string) =>
     postJson<RegionPack>("/regions/packs", { path, name: name || undefined }),
+  /** A pack from the user's computer: one .zip (loose files zipped by the caller). */
+  uploadRegionPack: async (zip: Blob, name: string, filename: string) => {
+    const q = new URLSearchParams({ name, filename });
+    const res = await apiFetch(`${BASE}/regions/packs/upload?${q}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: zip,
+    });
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      throw new Error(detail?.detail ?? `${res.status} ${res.statusText}`);
+    }
+    return res.json() as Promise<RegionPack>;
+  },
   removeRegionPack: (id: string) => deleteJson<{ removed: string }>(`/regions/packs/${encodeURIComponent(id)}`),
   regionLayers: (scenario: string, domain = "output") =>
     getJson<RegionLayersForGrid>(

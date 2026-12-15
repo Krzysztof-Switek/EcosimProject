@@ -3,6 +3,7 @@ like the real ICES / management packs (docs/ewe-data-formats.md section 8)."""
 
 from __future__ import annotations
 
+import io
 import zipfile
 
 import numpy as np
@@ -172,3 +173,31 @@ def test_import_refuses_a_folder_of_model_output(tmp_path, monkeypatch):
         (folder / f"biodiv_ind_X-{i:04d}.asc").write_text("", encoding="utf-8")
     with pytest.raises(store.RegionPackError, match="looks like model output"):
         store.import_pack(folder)
+
+
+def test_pack_sent_from_the_users_computer(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from ecosim.api.app import create_app
+
+    src = _make_pack(tmp_path / "pack")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for f in src.rglob("*"):
+            if f.is_file():
+                zf.write(f, f.relative_to(src).as_posix())
+    with TestClient(create_app()) as client:
+        url = "/regions/packs/upload?name=My%20areas&filename=maps.zip"
+        first = client.post(url, content=buf.getvalue())
+        assert first.status_code == 200, first.text
+        assert first.json()["name"] == "My areas" and first.json()["layers"]
+        kept = store.uploaded_pack_path("My areas")
+        assert kept.is_file()  # kept, so "Reload" works
+        # the same name again replaces it (one pack, same id)...
+        again = client.post(url, content=buf.getvalue()).json()
+        assert again["id"] == first.json()["id"] and len(store.list_packs()) == 1
+        # ...but a file that isn't a pack never replaces a working one
+        bad = client.post(url, content=b"not a zip")
+        assert bad.status_code == 422
+        assert kept.read_bytes() == buf.getvalue() and len(store.list_packs()) == 1
+        assert client.post(url, content=b"").status_code == 422

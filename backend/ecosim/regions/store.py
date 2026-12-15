@@ -55,6 +55,17 @@ def regions_dir() -> Path:
     return profile_dir(SHARED_PROFILE_ID) / "regions"  # packs are shared, set by an administrator
 
 
+def uploaded_pack_path(label: str) -> Path:
+    """Where a pack sent from the user's computer is kept (its "source"): on a
+    server the shared data folder, next to the packs copied there by hand;
+    on a personal computer the profile."""
+    from ecosim.core import folders
+
+    root = folders.data_root()
+    base = root / folders.SHARED_FOLDER / "reference-areas" if root else regions_dir() / "uploaded"
+    return base / f"{label}.zip"
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
