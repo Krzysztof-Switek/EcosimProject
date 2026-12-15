@@ -12,13 +12,17 @@ Environment=PYTHONPATH=/srv/ecosim/app/backend
 ExecStart=/srv/ecosim/app/.venv/bin/python -m ecosim.cli serve --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
-# Hardening: the service only writes its profile.
+# Hardening: the service only writes its profile and the data folder (uploads
+# from the browser or a link are unpacked into data/shared and data/users/<login>,
+# in progress under data/.incoming -- backend/ecosim/uploads/).
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/srv/ecosim/profile
-ReadOnlyPaths=/srv/ecosim/data /srv/ecosim/app /srv/ecosim/python
+ReadWritePaths=/srv/ecosim/profile /srv/ecosim/data
+ReadOnlyPaths=/srv/ecosim/app /srv/ecosim/python
+# Files it unpacks stay readable/writable by the ecosim group (WinSCP/rsync users).
+UMask=0002
 
 [Install]
 WantedBy=multi-user.target

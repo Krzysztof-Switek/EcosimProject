@@ -76,7 +76,12 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
     first = text.splitlines()[0] if text else ""
     delimiter = max((";", ",", "\t"), key=first.count)
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-    return [{(k or "").strip(): (v or "").strip() for k, v in row.items()} for row in reader]
+    # A row longer than the header puts the extra values in a list under the
+    # key None (DictReader's restkey): not a column of the table, so dropped.
+    return [
+        {k.strip(): (v or "").strip() for k, v in row.items() if isinstance(k, str)}
+        for row in reader
+    ]
 
 
 def _read_grid(path: Path):

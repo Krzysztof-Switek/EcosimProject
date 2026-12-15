@@ -34,6 +34,23 @@ class RegionPackError(ValueError):
     """A pack can't be imported -- the message is shown to the user."""
 
 
+# Region packs hold tens of maps (the ICES and management ones: under 100).
+# Far more means the folder is model output (e.g. ~119k ECOIND maps in one
+# Monte Carlo run), which would take hours to read and is never meant here.
+MAX_PACK_MAPS = 1000
+
+
+def _check_map_count(root: Path) -> None:
+    count = 0
+    for _ in root.rglob("*.asc"):
+        count += 1
+        if count > MAX_PACK_MAPS:
+            raise RegionPackError(
+                f"{root.name} holds more than {MAX_PACK_MAPS:,} maps: that looks like model output, "
+                "not region maps. Choose the folder or .zip with the region maps only."
+            )
+
+
 def regions_dir() -> Path:
     return profile_dir(SHARED_PROFILE_ID) / "regions"  # packs are shared, set by an administrator
 
@@ -89,6 +106,7 @@ def import_pack(path: Path, name: str | None = None) -> dict:
             scan_root = Path(tmp)
         else:
             scan_root = path
+        _check_map_count(scan_root)
         scanned = scan_pack(scan_root)
     if not scanned.layers:
         detail = f" ({scanned.warnings[0]})" if scanned.warnings else ""

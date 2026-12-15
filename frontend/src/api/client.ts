@@ -22,6 +22,8 @@ import type {
   ScenarioTreeNode,
   SelectionEntity,
   TimeseriesResponse,
+  UploadList,
+  UploadRecord,
 } from "./types";
 
 const BASE = "/api";
@@ -208,6 +210,11 @@ export const api = {
     const qs = q.toString();
     return getJson<BrowseResult>(`/admin/browse${qs ? `?${qs}` : ""}`);
   },
+  uploads: () => getJson<UploadList>("/uploads"),
+  importLink: (url: string, name: string) => postJson<UploadRecord>("/uploads/link", { url, name }),
+  pauseUpload: (id: string) => postJson<UploadRecord>(`/uploads/${encodeURIComponent(id)}/pause`),
+  resumeUpload: (id: string) => postJson<UploadRecord>(`/uploads/${encodeURIComponent(id)}/resume`),
+  removeUpload: (id: string) => deleteJson<{ removed: string }>(`/uploads/${encodeURIComponent(id)}`),
   regionPacks: () => getJson<RegionPack[]>("/regions/packs"),
   importRegionPack: (path: string, name?: string) =>
     postJson<RegionPack>("/regions/packs", { path, name: name || undefined }),

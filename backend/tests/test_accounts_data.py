@@ -106,3 +106,23 @@ def test_removing_shared_data_lets_go_of_it_everywhere(server):
         remove_source_and_rebuild(get_workspace_registry(), shared.id)
     with use_profile("user-sweden"):
         assert get_workspace_registry().active_ids() == set()
+
+
+def test_containers_and_local_paths_are_refused_with_a_reason(server, monkeypatch):
+    """What a tester did on the server: typed a path on their own computer,
+    then registered the top data folder (everyone's data at once)."""
+    client, root, _ = server
+    monkeypatch.setattr(folders, "_SERVER_ON_WINDOWS", False)
+    _as(client, "admin")
+    local = r"C:\SLU_MTT\Output\JRC_model_output"
+    for resp in (
+        client.get("/admin/browse", params={"path": local}),
+        client.post("/admin/sources", json={"name": "x", "path": local, "kind": "output"}),
+        client.post("/regions/packs", json={"path": local}),
+    ):
+        assert resp.status_code == 422 and "can't read folders on your computer" in resp.json()["detail"]
+    monkeypatch.setattr(folders, "_SERVER_ON_WINDOWS", True)  # this test's data root is on C:\\ itself
+    for top in (root, root / "shared", root / "users"):
+        resp = client.post("/admin/sources", json={"name": local, "path": str(top), "kind": "output"})
+        assert resp.status_code == 422 and "only holds other folders" in resp.json()["detail"]
+        assert client.post("/regions/packs", json={"path": str(top)}).status_code == 422

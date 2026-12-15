@@ -445,3 +445,32 @@ export interface ZonalRequest {
   run?: string;
   start?: boolean;
 }
+
+/** Data sent to the server (backend/ecosim/uploads/): a file from the
+ * browser (resumable, tus) or a link the server downloads itself. */
+export interface UploadRecord {
+  id: string;
+  owner: string | null;
+  source: "file" | "link";
+  filename: string;
+  /** The data folder's name once unpacked. */
+  name: string;
+  size: number | null;
+  received: number;
+  status: "uploading" | "downloading" | "paused" | "queued" | "extracting" | "done" | "failed";
+  created_at: string;
+  updated_at: string;
+  url: string | null;
+  error: string | null;
+  /** Where the data was unpacked, when done. */
+  folder: string | null;
+  extracted_bytes: number;
+  extract_total: number | null;
+}
+
+export interface UploadList {
+  enabled: boolean;
+  max_bytes: number;
+  destination: string | null;
+  uploads: UploadRecord[];
+}

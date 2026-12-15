@@ -16,7 +16,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ecosim import __version__
-from ecosim.api.routers import admin, analyses, areas, auth, catalog, regions, sources, spatial, timeseries
+from ecosim.api.routers import (
+    admin,
+    analyses,
+    areas,
+    auth,
+    catalog,
+    regions,
+    sources,
+    spatial,
+    timeseries,
+    uploads,
+)
 from ecosim.core.workspace import NoActiveDataSourceError, get_workspace_registry
 from ecosim.ingestion.activation import combine_and_rebuild, migrate_legacy_store_if_needed
 
@@ -84,10 +95,21 @@ def create_app() -> FastAPI:
             name="identify-models",
         ).start()
 
+    def _recover_uploads() -> None:
+        # Downloads and unpackings that were running when the service stopped
+        # (ecosim/uploads/store.py): paused / to be unpacked again.
+        from ecosim.uploads import store as upload_store
+
+        try:
+            upload_store.recover_after_restart()
+        except Exception:  # noqa: BLE001 -- never blocks startup
+            logging.getLogger("ecosim.uploads").exception("Recovering uploads failed; continuing.")
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _migrate_store()
         _identify_models()
+        _recover_uploads()
         yield
 
     app.router.lifespan_context = lifespan
@@ -113,6 +135,7 @@ def create_app() -> FastAPI:
     app.include_router(regions.router)
     app.include_router(areas.router)
     app.include_router(auth.router)
+    app.include_router(uploads.router)
     return app
 
 

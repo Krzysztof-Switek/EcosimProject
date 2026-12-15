@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ecosim.core import folders
 from ecosim.regions import store
 from ecosim.regions.datagrid import scenario_grid
 from ecosim.regions.masks import AreaError, area_summary
@@ -48,7 +49,14 @@ def import_pack(body: PackIn) -> dict:
     """Copy a folder or .zip of region maps into the profile (replaces an
     earlier import of the same path). Takes a few seconds: every map is read
     and its outlines traced."""
+    if folders.looks_like_local_path(body.path):
+        raise HTTPException(status_code=422, detail=folders.LOCAL_PATH_MESSAGE)
     path = Path(body.path).resolve()
+    if folders.is_container(path):
+        raise HTTPException(
+            status_code=422,
+            detail="This folder holds all the data on the server: choose the folder or .zip with the region maps.",
+        )
     root = os.environ.get("ECOSIM_BROWSE_ROOT")  # same limit as GET /admin/browse
     if root:
         try:

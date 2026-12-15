@@ -11,8 +11,11 @@ model, własne zapisane obszary, własne dane. Trzy role:
 | **superuser** | używa | dodaje i usuwa | widzi, może podpiąć dla siebie | używa |
 | **tester** | używa | dodaje i usuwa | nie widzi | używa |
 
-Dane wgrywa się przez WinSCP/rsync: wspólne do `shared/`, dla konkretnej osoby do
-`users/<login>/`. Foldery zakłada `auth set-user` (i `deploy.sh` przy każdej aktualizacji).
+Dane wgrywa się w aplikacji: „Model output data” → **Upload to the server** (plik .zip z
+przeglądarki, wznawiany po zerwaniu, albo link, który serwer pobiera sam). Archiwum trafia
+rozpakowane do `shared/` (admin) albo `users/<login>/` (pozostali). Dla nas (przez VPN) dalej
+działa WinSCP/rsync. Foldery zakłada `auth set-user` (i `deploy.sh` przy każdej aktualizacji).
+SFTP dla testerów spoza MIR: propozycja dla IT w `SFTP-dla-IT.md`.
 
 Serwer MIR: IP 153.19.105.85, **Ubuntu 24.04 LTS** (4 vCPU, 15 GB RAM), firewall: **firewalld**
 (strefa `public`, ufw wyłączony), SSH spoza sieci MIR tylko przez VPN. Certyfikat od IT:
@@ -145,7 +148,15 @@ sudo journalctl -u ecosim -n 50 --no-pager                 # log backendu
 
 ## Dane
 
-Dane modelu i paczki obszarów (`Mapy_ICES_Ecospace.zip`, `Mapy_zarzadzania_Ecospace.zip`)
+**Przez aplikację** (`backend/ecosim/uploads/`): plik wysyłany jest kawałkami po 50 MB
+(protokół tus); po zerwaniu połączenia lub zamknięciu przeglądarki wysyłka rusza od ostatniego
+kawałka (ten sam plik wybrany ponownie). Link: serwer pobiera sam, wznawia (HTTP Range),
+nie łączy się z adresami prywatnymi ani z `ECOSIM_LINK_DENY_NETS`. W trakcie: pliki w
+`/srv/ecosim/data/.incoming/` (porzucone usuwane po 14 dniach). Limit jednego archiwum:
+`ECOSIM_UPLOAD_MAX_GB` (domyślnie 150). Zawsze zostaje 5 GB wolnego miejsca: wysyłka albo
+rozpakowanie zatrzymuje się wcześniej. Archiwum z jednym folderem w środku staje się tym folderem.
+
+**Przez WinSCP/rsync** (VPN): dane modelu i paczki obszarów (`Mapy_ICES_Ecospace.zip`, `Mapy_zarzadzania_Ecospace.zip`)
 kopiuje się do `/srv/ecosim/data` (WinSCP albo `rsync`), potem w aplikacji (konto admin):
 „Model output data” → wskazać folder, „Reference areas” → wskazać zip. Przed wysłaniem
 z Windows mapy z OneDrive muszą być pobrane na dysk („Zawsze zachowuj na tym urządzeniu”),
@@ -161,6 +172,16 @@ Folder ma grupę `ecosim` i bit setgid, a `install.sh` dodaje konto instalujące
 sudo -u ecosim bash -c 'cd /srv/ecosim/app && bash deploy/deploy.sh'
 ```
 
+Gdy zmienił się `ecosim.service`, `nginx-ecosim.conf` albo `ecosim.env.example`, trzeba je
+przenieść ręcznie (deploy.sh tego nie robi):
+
+```bash
+sudo cp deploy/ecosim.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo cp deploy/nginx-ecosim.conf /etc/nginx/sites-available/ecosim && sudo nginx -t && sudo systemctl reload nginx
+# nowe zmienne z ecosim.env.example dopisać do /etc/ecosim/ecosim.env, potem:
+sudo systemctl restart ecosim
+```
+
 ## Bezpieczeństwo — co jest ustawione
 
 - `ECOSIM_REQUIRE_AUTH=1`: bez `auth.json` aplikacja jest zablokowana, a nie otwarta.
@@ -170,7 +191,8 @@ sudo -u ecosim bash -c 'cd /srv/ecosim/app && bash deploy/deploy.sh'
 - Limit: 5 nieudanych logowań z jednego adresu na 15 minut.
 - `ECOSIM_BROWSE_ROOT`: przeglądarka folderów w aplikacji widzi tylko `/srv/ecosim/data`.
 - `ECOSIM_DISABLE_R=1`: analizy R wyłączone (skrypt R działałby z prawami serwera).
-- systemd: usługa może pisać tylko do `/srv/ecosim/profile` (prawa 750, tylko `ecosim`).
+- systemd: usługa może pisać tylko do `/srv/ecosim/profile` (prawa 750, tylko `ecosim`) i do
+  `/srv/ecosim/data` (wgrane dane; rozpakowanie odrzuca ścieżki `..`/bezwzględne i linki).
 - Klucz TLS od IT (`mir2026.pem`) ma prawa 644 -- czytelny dla każdego konta na serwerze.
   nginx czyta go jako root, więc wystarczy `sudo chmod 600 /etc/pki/tls/certs/mir2026.pem`;
   skrypt tego nie robi (to plik IT) -- do uzgodnienia z IT.

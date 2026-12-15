@@ -3,18 +3,19 @@
 With ``ECOSIM_BROWSE_ROOT`` set (a server), model data lives under it:
 
     <root>/shared/            the administrators' data, seen by every account
-    <root>/users/<username>/  one account's own data (uploaded there by WinSCP/rsync)
+    <root>/users/<username>/  one account's own data (uploaded in the app, ecosim/uploads/, or by WinSCP/rsync)
 
 Administrators and superusers may browse and add from the whole root; a
 tester only from its own folder. Without ``ECOSIM_BROWSE_ROOT`` (a personal
-computer) nothing is limited. The service itself can't create these folders
-(``ReadOnlyPaths`` in deploy/ecosim.service): the CLI does, when an account
-is set (``ecosim auth set-user`` / ``ecosim auth folders``).
+computer) nothing is limited. The CLI creates these folders when an account
+is set (``ecosim auth set-user`` / ``ecosim auth folders``, also run by
+deploy.sh), with the group bits WinSCP/rsync uploads need.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from ecosim.core import auth
@@ -55,6 +56,34 @@ def is_allowed(path: Path) -> bool:
     except ValueError:
         return False
     return True
+
+
+def is_container(path: Path) -> bool:
+    """The data root itself or its ``shared``/``users`` folders: they only hold
+    other folders, so they're never one model's data (a source or a region
+    pack made from them would read everything on the server at once)."""
+    root = data_root()
+    if root is None:
+        return False
+    target = path.resolve()
+    return target in (root, root / SHARED_FOLDER, root / USERS_FOLDER)
+
+
+_LOCAL_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+# A server on Windows could hold its data under C:\ -- only checked elsewhere.
+_SERVER_ON_WINDOWS = os.name == "nt"
+
+
+def looks_like_local_path(text: str) -> bool:
+    """A Windows drive or network path (C:\\..., \\\\host\\...) typed on a
+    server, where it can only mean a folder on the user's own computer."""
+    return data_root() is not None and not _SERVER_ON_WINDOWS and bool(_LOCAL_PATH.match(text.strip()))
+
+
+LOCAL_PATH_MESSAGE = (
+    "This server can't read folders on your computer. Upload the data to the server first, "
+    "then choose it here."
+)
 
 
 def ensure_folders(accounts: list[auth.Account]) -> list[Path]:

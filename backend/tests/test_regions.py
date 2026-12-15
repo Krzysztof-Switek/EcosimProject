@@ -156,3 +156,19 @@ def test_area_library_round_trip():
     saved = save_library([a], ["a1", "gone"])
     assert saved["selected"] == ["a1"]  # ids of deleted areas are dropped
     assert load_library() == {"areas": [a], "selected": ["a1"]}
+
+
+def test_import_survives_csv_rows_longer_than_their_header(tmp_path):
+    src = _make_pack(tmp_path / "pack")
+    (src / "notes.csv").write_text("a,b\n1,2,3,4\n", encoding="utf-8")  # extra values -> DictReader's None key
+    assert store.import_pack(src)["layers"]
+
+
+def test_import_refuses_a_folder_of_model_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "MAX_PACK_MAPS", 2)
+    folder = tmp_path / "output"
+    folder.mkdir()
+    for i in range(3):
+        (folder / f"biodiv_ind_X-{i:04d}.asc").write_text("", encoding="utf-8")
+    with pytest.raises(store.RegionPackError, match="looks like model output"):
+        store.import_pack(folder)

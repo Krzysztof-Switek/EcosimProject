@@ -3,6 +3,7 @@ import { api, asNotLocal } from "../../api/client";
 import type { ActivationStatus, NotLocalInfo } from "../../api/client";
 import { useAsync } from "../../api/useAsync";
 import type { DataSource, DataSourceKind } from "../../api/types";
+import { UploadPanel } from "./UploadPanel";
 import { activationLabel, type ActivatingSource } from "./useActivationTracker";
 
 // Matches the sentinel the backend's GET /admin/browse checks for (see
@@ -142,7 +143,9 @@ export function DataSourcePanel({
   // mount (this panel unmounts on a successful add/activate anyway, see
   // onActivationStarted, so there's no "should the tab jump under you"
   // case to handle).
-  const [tab, setTab] = useState<"indexed" | "browse">(() => (sources.length > 0 ? "indexed" : "browse"));
+  const [tab, setTab] = useState<"indexed" | "browse" | "upload">(() => (sources.length > 0 ? "indexed" : "browse"));
+  // Only on a server: there the data has to reach the server's disk first.
+  const uploads = useAsync(() => api.uploads(), []);
 
   // The backend's activation lock is global (one shared live store, see
   // ingestion.activation), not per-source -- so any activation/rescan
@@ -288,7 +291,24 @@ export function DataSourcePanel({
         >
           Browse for a folder
         </button>
+        {uploads.data?.enabled && (
+          <button
+            className={`datasource__tab${tab === "upload" ? " is-active" : ""}`}
+            onClick={() => setTab("upload")}
+          >
+            Upload to the server
+          </button>
+        )}
       </div>
+
+      {tab === "upload" && (
+        <UploadPanel
+          onUseFolder={(folder) => {
+            setBrowsePath(folder);
+            setTab("browse");
+          }}
+        />
+      )}
 
       {tab === "indexed" && (
         <section className="datasource__loaded">
@@ -395,7 +415,7 @@ export function DataSourcePanel({
         <div className="datasource__pathrow">
           <input
             className="datasource__pathinput mono"
-            placeholder="Jump to a path (e.g. Z:\Baltic Sea 2026-08)…"
+            placeholder={browse.data && !browse.data.has_drives ? "Jump to a path on the server…" : "Jump to a path (e.g. Z:\\Baltic Sea 2026-08)…"}
             value={jumpInput}
             onChange={(e) => setJumpInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && jumpToPath()}

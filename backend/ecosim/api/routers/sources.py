@@ -182,9 +182,13 @@ def list_sources(kind: SourceKind | None = None) -> list[SourceOut]:
 @router.post("/sources", response_model=SourceOut)
 def add_source(body: AddSourceIn) -> SourceOut:
     registry = get_workspace_registry()
+    if folders.looks_like_local_path(body.path):
+        raise HTTPException(422, folders.LOCAL_PATH_MESSAGE)
     path = Path(body.path)
     if not folders.is_allowed(path):
         raise HTTPException(403, "Your account can't add data from this folder.")
+    if folders.is_container(path):
+        raise HTTPException(422, "This folder only holds other folders: open the folder of one model's data and choose that.")
     if not path.is_dir():
         raise HTTPException(422, f"Not a reachable directory: {body.path}")
 
@@ -388,6 +392,8 @@ def browse(path: str | None = None, zip: bool = False) -> BrowseOut:
     # No drive list here (a server, or not Windows): "This PC" means the top.
     if path == _DRIVES:
         path = None
+    if path and folders.looks_like_local_path(path):
+        raise HTTPException(422, folders.LOCAL_PATH_MESSAGE)
     target = Path(path).resolve() if path else (allowed_root or Path.home())
     if allowed_root is not None:
         try:
