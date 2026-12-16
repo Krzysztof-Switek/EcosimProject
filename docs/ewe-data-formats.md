@@ -217,6 +217,14 @@ dokładnego układu kolumn**. To niemal na pewno jest prawdziwe źródło naszyc
 kształty: szeroki-wg-ID, szeroki-wg-nazwy/predacja, długi flota-grupa, jednoseryjny) — ale
 nie ma oficjalnej specyfikacji, względem której moglibyśmy je zweryfikować.
 
+**✏️ Korekta (16.12): pliki `<zmienna>_annual.csv`/`_monthly.csv` to wbudowany auto-save
+„Run results”, nie (tylko) plugin.** PM PDF s.201 (druk. 190): „click the Save output button
+(floppy disk) … and check **Ecosim > Run results**. … click the little yellow folder to the
+right of the Run results … Open the file **biomass_annual.csv**”; PM PDF s.532 (druk. 521):
+„click Ecosim > Run results, then run Ecosim, and EwE will write Ecosim results out as CSV
+files … There are many files, but **the file names tell you what's in them**.” Układ kolumn
+dalej nie jest nigdzie opisany. Szczegóły w sekcji 9.
+
 **Podstawowy, wbudowany auto-save Ecosim (BEZ pluginu) ma inny, prostszy kształt:** "modele
 używające tylko Ecosim do dynamiki czasowej będą miały **jeden plik wyjściowy** zawierający
 **jedną kolumnę na grupę funkcyjną i 12 wierszy danych na rok**" (**✏️ poprawiony numer strony
@@ -782,3 +790,104 @@ Baltic (675×374, EPSG:4326) i CentralBaltic (225×219, 4 km, EPSG:3035). Folder
   strefowej: liczyć tylko z komórek, które mają wartość, i podawać obok pokrycie (komórki
   z danymi / komórki obszaru). Dlaczego EwE nie podaje wyniku dla tych komórek, manual nie
   wyjaśnia; do ustalenia z autorem modelu, jeśli będzie istotne.
+
+## 9. Struktura katalogów wyjściowych i zmienne przestrzenne — zweryfikowane 16.12
+
+Powód: w module Spatial brakowało zmiennych, które są w Time series. Przeczytane: UG PDF
+s.64–65 (druk. 50–51, Ecosampler), s.103 (druk. 89, Other mortality), s.196–199 (druk.
+182–185, „Ecospace Output”, z rysunkami), s.288–289 (druk. 274–275), s.305 (druk. 291, enaR);
+PM PDF s.201, 418–422 (druk. 407–411, „Tutorial: Ecospace maps”), s.532. **Numery stron =
+numery PDF**, w nawiasie numer drukowany.
+
+### Co mówi manual
+
+- **Gdzie trafiają pliki.** Auto-save włącza się per komponent w *Tools > Options > File
+  management* (UG PDF s.64), np. „Ecospace > Run results > Biomass maps (ASCII format)” (PM
+  PDF s.418), „Ecosim > Run results” (PM PDF s.201). Katalog = „Output location” z tego samego
+  okna (UG PDF s.305); ścieżkę pokazuje okno statusu (UG PDF s.289). Stałej nazwy folderu
+  nie ma.
+- **Ecosampler**: `Sample_baseline` + `Sample_[numer]` pod bieżącym katalogiem wyjściowym;
+  w każdej próbce „regular file-based output for the components that were activated” (UG
+  PDF s.65). Co jest zapisane, zależy wyłącznie od ustawień auto-save — próbka nie ma
+  własnej listy.
+- **Mapy Ecospace** (UG PDF s.196): „the most basic form of Ecospace output are spatially-
+  temporally explicit distributions of **biomass, fishing effort and catches**”; dodatkowo
+  „maps per time step, of computed **habitat foraging capacity, contaminant concentrations,
+  and discards**”. Pluginy mogą dopisywać kolejne wyjścia. Mapy mogą być zapisywane nawet co
+  miesiąc.
+- **Nazwy map**: `EcospaceMapBiomass-<grupa>-<krok>.asc`, krok trzycyfrowy lub dłuższy,
+  „the first map about one year into the run (probably named **013**)” (PM PDF s.419, 422).
+  Krok to miesiąc symulacji, liczony od 1.
+- **Mapy jako CSV** (UG PDF s.289): „Models using Ecospace have **CSV output files for each
+  species** that cover one time step for one species with the columns representing the
+  longitudinal grid … and the rows the latitudinal grid working from the top left cell”.
+- **Podsumowania nieprzestrzenne Ecospace** (UG PDF s.198): Ecospace „can automatically
+  summarize outputs over the whole model area **by group and fleet**” oraz po regionach
+  (warstwa „Regions”); transekty (plugin). Utrata biomasy od „other mortality” jako szereg
+  per region albo mapy `.asc` (UG PDF s.103). Konkretnych nazw tych plików manual nie podaje.
+- **Pełnej listy checkboxów okna File management manual nie zawiera** (rysunek na UG PDF
+  s.197 to mapy biomasy z przykładu Delta, nie okno ustawień).
+
+### Co jest w naszych danych (FuMa_SSP1_SCEN, EwE 6.7.0)
+
+Jedna próbka `RU_SSP1/RU_SSP1/Sample_00001/`:
+
+| Ścieżka | Zawartość | Wczytywane |
+|---|---|---|
+| `*.csv` w korzeniu próbki | Ecopath: `basic_estimates`, `ecopath_stats`, `biodiv_ind_Ecopath` | jako odniesienie (§7) |
+| `ecosim_SSP1_A002/` | Ecosim Run results: ~117 CSV (`biomass`, `catch`, `catch-fleet-group`, `predation_<ofiara>`, `prey_<drapieżnik>`, `mortality`, `value`, …, `_annual`/`_monthly`) + `biodiv_ind_Ecosim.csv` | tak (Time series) |
+| `SSP1_A002/asc/` | `EcospaceMap{Biomass,Catch,Discards,Effort}-<x>-<krok>.asc`, `LayerHabitatCapacity-<grupa>-<krok>.asc`, `Ecospace RunInfo.txt` | tak (Spatial) |
+| `SSP1_A002/csv/` | `EcospaceMap{Biomass,Catch,Effort}-<x>.csv` — te same mapy co `asc/` (95 kroków `Step,1…1129`), wszystkie kroki w jednym pliku, nagłówek `<HEADER …/>` + `Variable,…` | nie — duplikat |
+| `SSP1_A002/biodiv_ind_<wskaźnik>-<krok>.asc` (+`.prj`) | mapy ECOIND, 39 wskaźników, kroki 12, 24 … 1140 | **tylko jeśli indeks jest świeży** — patrz niżej |
+| `SSP1_A002/biodiv_ind_Ecospace<krok>.csv` | te same wskaźniki co mapy, jako tabela komórek | nie — duplikat |
+| `SSP1_A002/RegionAgeStructure/` | struktura wiekowa stad | tak (Time series, §4) |
+
+Zakres encji w mapach RU_SSP1: Biomass i HabitatCapacity — 21 grup (bez Detritus), Catch i
+Discards — 8 grup poławianych, Effort — 10 flot. W `csv/` Biomass i Catch mają 22 grupy
+(Catch niepoławianych = same zera). `RU_SSP1_Calib` **nie ma** folderu `asc/` ani `csv/` —
+tam auto-save map biomasy/połowów był wyłączony, są tylko mapy ECOIND (kroki 12…120).
+
+### Porównanie: zmienne Ecosim (Time series) a mapy Ecospace (Spatial)
+
+| Zmienna | Time series (Ecosim CSV) | Spatial (Ecospace) |
+|---|---|---|
+| Biomass | `biomass` | `EcospaceMapBiomass` ✔ |
+| Catch | `catch`, `catch-fleet-group` | `EcospaceMapCatch` ✔ (per grupa, nie per flota×grupa) |
+| Discards | `discardmortalityfleetgroup` … | `EcospaceMapDiscards` ✔ |
+| Effort | (brak w Run results) | `EcospaceMapEffort` ✔ |
+| Habitat capacity | — | `LayerHabitatCapacity` ✔ |
+| Contaminant concentration (Ecotracer) | — | wg UG s.196 możliwa; brak w danych, parser nie zna nazwy |
+| Other-mortality loss | — | wg UG s.103 możliwa; brak w danych, parser nie zna nazwy |
+| Wskaźniki ECOIND | `ecoind_*` | `biodiv_ind_*.asc` ✔ |
+| Predation, consumption, mortality, F, value, landings, TL, Kempton Q, FIB… | ✔ | **EwE nie zapisuje ich jako map** — nie da się ich dodać do Spatial z tych danych |
+
+Wniosek: Spatial nigdy nie będzie miał tych samych zmiennych co Time series — Ecospace pisze
+mniej rodzajów map. Realne braki w aplikacji są trzy:
+
+1. **Nieaktualny indeks RU_SSP1.** Indeks map tego źródła zbudowano 28.08, przed obsługą
+   ECOIND (30.10). Na dysku są mapy ECOIND (39 wskaźników × 95 kroków) w 55 próbkach, a w
+   indeksie zero. Naprawa = Rescan tego źródła (~55 min). Stan próbek RU_SSP1 (59 folderów):
+   55 kompletnych; `Sample_00057` urwana (33 kroki map grup, 32 ECOIND — przebieg przerwany);
+   `Sample_00058` i `Sample_baseline` bez żadnych map Ecospace.
+2. **Dodatkowy krok 265 w mapach ECOIND (tylko `Sample_00001`).** Obok regularnych kroków
+   12, 24, … (koniec roku) jest jeden krok **265** (1 miesiąc po 264). Według reguły `rok = StartYear +
+   (krok−1)//12` daje ten sam rok (2026) co krok **276**, więc indeks zgłosi kolizję i
+   zachowa pierwszy znaleziony plik (265, „styczeń”) zamiast 276 (koniec roku). Skąd ten
+   krok, manual nie mówi; trzeba wybrać krok zgodny z regularnym rytmem zapisu.
+3. **Układ listy zmiennych.** Time series grupuje zmienne w boxy Results Extractora
+   (§2); Spatial pokazuje płaską listę. Te same boxy pasują do map: „Functional groups only”
+   (biomass, catch, discards, habitat capacity), „Fleets only” (effort), „Indicators”
+   (ECOIND).
+
+**✅ Wdrożone 16.12:**
+- (2) `build_raster_index()` (`spatial_pipeline.py`): przy kolizji roku wygrywa mapa na
+  regularnej pozycji w roku dla danej zmiennej (`_regular_phase`: najczęstsze `krok mod 12`,
+  np. 1 dla `EcospaceMap*`, 0 dla ECOIND); dodatkowa mapa jest pomijana i liczona w
+  `off_cadence_skipped` (komunikat skanu). Prawdziwa kolizja (obie regularne / obie nie)
+  dalej jest błędem. Test: `test_ecoind.py::test_off_cadence_extra_map_loses_to_the_regular_one`.
+- (3) `GET /spatial/layers` zwraca `category` (ta sama funkcja `categorize()` co Time
+  series); krok „Variable” w Spatial grupuje zmienne w zwijane boxy z licznikami.
+- (1) **Nie zrobione.** RU_SSP1 (301 GB) nie ma na serwerze, a aplikacja działa już tylko
+  tam (decyzja 16.12, `CLAUDE.md`). Na serwerze jest wyłącznie RU_SSP1_Calib, w którym
+  mapy ECOIND są zaindeksowane. Mapy ECOIND z RU_SSP1 wejdą dopiero, gdy te dane trafią
+  na serwer.

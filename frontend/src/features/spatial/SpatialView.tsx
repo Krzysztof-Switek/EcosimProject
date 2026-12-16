@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import { useAsync } from "../../api/useAsync";
 import type { DimItem, RasterEntry } from "../../api/types";
 import { Step } from "../../components/Step";
+import { CATEGORY_LABELS, CATEGORY_ORDER } from "../catalog/categories";
 import { MapViewSync, RasterMap, type RasterStats } from "./RasterMap";
 import { RasterLegend } from "./RasterLegend";
 import { ExportPanel } from "./ExportPanel";
@@ -171,6 +172,32 @@ export function SpatialView({ groups, fleets }: { groups: DimItem[]; fleets: Dim
     () => (layers.data ?? []).filter((l) => l.scenario === scenario),
     [layers.data, scenario],
   );
+  // Variables in the same Results Extractor boxes as the time series step
+  // (Functional groups only / Fleets only / Indicators ...), drivers last.
+  const variableSections = useMemo(() => {
+    const byCat = new Map<string, typeof variablesForScenario>();
+    for (const l of variablesForScenario) {
+      const id = l.domain === "input" ? "input" : l.category && CATEGORY_LABELS[l.category] ? l.category : "other";
+      byCat.set(id, [...(byCat.get(id) ?? []), l]);
+    }
+    const order = [
+      ...CATEGORY_ORDER,
+      { id: "other", label: "Other model outputs" },
+      { id: "input", label: "Drivers (inputs)" },
+    ];
+    return order
+      .filter((c) => byCat.get(c.id)?.length)
+      .map((c) => ({ id: c.id, title: c.label, items: byCat.get(c.id)! }));
+  }, [variablesForScenario]);
+  const [closedSections, setClosedSections] = useState<Set<string>>(new Set());
+  const toggleSection = (id: string) =>
+    setClosedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   const activeLayer = useMemo(
     () => variablesForScenario.find((l) => l.variable === variable) ?? null,
     [variablesForScenario, variable],
@@ -492,27 +519,43 @@ export function SpatialView({ groups, fleets }: { groups: DimItem[]; fleets: Dim
           onToggle={() => toggleStep("variable")}
         >
           {!scenario && <span className="muted">select a scenario first</span>}
-          {variablesForScenario.map((l) => (
-            <div
-              key={l.variable}
-              className={`catalog__item${variable === l.variable ? " is-shown" : selectedVariables.has(l.variable) ? " is-marked" : ""}`}
-            >
-              <input
-                type="checkbox"
-                className="catalog__check"
-                checked={selectedVariables.has(l.variable)}
-                onChange={() => toggleVariableSelected(l.variable)}
-              />
-              <span
-                className="catalog__item-label catalog__item-label--btn"
-                onClick={() => focusVariable(l.variable)}
-                title="Show this variable on the map"
-              >
-                {labelOf(l.variable)}
-              </span>
-              {variable === l.variable && <span className="catalog__onmap">on map</span>}
-            </div>
-          ))}
+          {variableSections.map((section) => {
+            const open = !closedSections.has(section.id);
+            return (
+              <div key={section.id} className="catalog__group">
+                <button
+                  className="catalog__group-title catalog__group-title--btn"
+                  onClick={() => toggleSection(section.id)}
+                >
+                  <span className="catalog__chevron">{open ? "▾" : "▸"}</span>
+                  <span>{section.title}</span>
+                  <span className="catalog__count">{section.items.length}</span>
+                </button>
+                {open &&
+                  section.items.map((l) => (
+                  <div
+                    key={l.variable}
+                    className={`catalog__item${variable === l.variable ? " is-shown" : selectedVariables.has(l.variable) ? " is-marked" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="catalog__check"
+                      checked={selectedVariables.has(l.variable)}
+                      onChange={() => toggleVariableSelected(l.variable)}
+                    />
+                    <span
+                      className="catalog__item-label catalog__item-label--btn"
+                      onClick={() => focusVariable(l.variable)}
+                      title="Show this variable on the map"
+                    >
+                      {labelOf(l.variable)}
+                    </span>
+                    {variable === l.variable && <span className="catalog__onmap">on map</span>}
+                  </div>
+                  ))}
+              </div>
+            );
+          })}
         </Step>
 
         {isMonteCarlo && (

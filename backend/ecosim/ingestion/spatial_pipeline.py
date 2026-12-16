@@ -21,7 +21,7 @@ slice of it:
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -65,6 +65,12 @@ class SpatialIndexReport:
     # biodiv_ind_<indicator>-<step>.asc maps (only "/" in a name is " - " in a
     # map's file name), so deliberately not loaded a second time.
     ecoind_map_tables: int = 0
+    # Extra maps written off the variable's regular once-a-year step (real
+    # case: RU_SSP1 Sample_00001 has ECOIND step 265 beside the regular 12,
+    # 24, ... 264, 276) -- same year as a regular map, so not indexed; the
+    # regular one is kept. A few names kept as examples.
+    off_cadence_skipped: int = 0
+    off_cadence_examples: list[str] = field(default_factory=list)
 
 
 _UNRECOGNIZED_EXAMPLES = 3
@@ -91,6 +97,8 @@ class _Source:
     # nullable str -- see core/schema.py's run_id docstring note. Only set
     # when this scenario's rasters were found under 2+ distinct directories.
     run_id: str | None = None
+    # Simulation month step from the filename (output maps only).
+    timestep: int | None = None
 
 
 def _any_output_raster(root: Path) -> bool:
@@ -231,6 +239,7 @@ def _discover_output_rasters(
                 entity_type=meta.entity_type, entity_name=meta.entity_name, year=meta.year,
                 model_id=info["model_id"], model_name=info["model_label"],
                 scenario_id=info["scenario_id"], crs_wkt=info["crs_wkt"], run_id=run_id,
+                timestep=meta.timestep,
             ))
     return out
 
@@ -322,6 +331,32 @@ def _cog_path(spatial_dir: Path, scenario: str, domain: str, variable: str,
     )
 
 
+_OFF_CADENCE_EXAMPLES = 3
+
+
+def _regular_phase(sources: list["_Source"]) -> dict[tuple[str, str], int]:
+    """For each (scenario, variable), the position within the year (timestep
+    mod 12) that most of its maps are written at -- e.g. 1 for EcospaceMap*
+    (steps 1, 13, 25, ...), 0 for ECOIND (12, 24, ...). Maps are only written
+    on a regular cadence (UG PDF p.196), so a map at another position is an
+    extra, not the year's map."""
+    counts: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    for s in sources:
+        if s.timestep is not None:
+            counts[(s.scenario_id, s.variable)][s.timestep % 12] += 1
+    return {k: c.most_common(1)[0][0] for k, c in counts.items()}
+
+
+def _on_phase(timestep: int | None, regular: int | None) -> bool:
+    return timestep is not None and regular is not None and timestep % 12 == regular
+
+
+def _note_off_cadence(report: SpatialIndexReport, path: Path) -> None:
+    report.off_cadence_skipped += 1
+    if len(report.off_cadence_examples) < _OFF_CADENCE_EXAMPLES:
+        report.off_cadence_examples.append(path.name)
+
+
 def build_raster_index(
     settings: Settings | None = None,
     on_progress: ProgressFn | None = None,
@@ -361,7 +396,6 @@ def build_raster_index(
         sources += _discover_input_rasters(settings.input_raw_dir, unrecognized)
     _note_unrecognized(report, unrecognized)
     total = len(sources)
-    index_rows: list[dict] = []
     # raster id -> source .asc path already claiming it, to catch the case
     # Ecospace was configured to write spatial output at monthly (not just
     # annual) cadence -- confirmed possible by the official docs ("especially
@@ -369,7 +403,12 @@ def build_raster_index(
     # which our id scheme (no month dimension) can't distinguish. Without this
     # check, two .asc files for the same year would silently collide on one
     # id, discarding all but whichever happened to load last.
-    seen_ids: dict[str, Path] = {}
+    # id -> (source path, its timestep) of the map currently holding it. An
+    # off-cadence extra map in an otherwise yearly series (see
+    # _regular_phase) loses to the regular one instead of being an error.
+    seen_ids: dict[str, tuple[Path, int | None]] = {}
+    rows_by_id: dict[str, dict] = {}
+    phase = _regular_phase(sources)
     for source in sources:
         report.files_seen += 1
         if report.files_seen % _PROGRESS_EVERY == 0:
@@ -383,19 +422,30 @@ def build_raster_index(
             if source.run_id:
                 raster_id += f"|{source.run_id}"
             if raster_id in seen_ids:
-                raise ValueError(
-                    f"duplicate raster id {raster_id!r} -- {source.src_path.name} and "
-                    f"{seen_ids[raster_id].name} both map to the same (scenario, variable, "
-                    "entity, year" + (", run" if source.run_id else "") + "); likely Ecospace "
-                    "was configured to write spatial output more than once per year (e.g. "
-                    "monthly), which this pipeline's year-only raster id does not support"
-                )
-            seen_ids[raster_id] = source.src_path
+                prev_path, prev_step = seen_ids[raster_id]
+                regular = phase.get((source.scenario_id, source.variable))
+                new_ok = _on_phase(source.timestep, regular)
+                prev_ok = _on_phase(prev_step, regular)
+                if prev_ok and not new_ok:
+                    _note_off_cadence(report, source.src_path)
+                    continue
+                if not (new_ok and not prev_ok):
+                    raise ValueError(
+                        f"duplicate raster id {raster_id!r} -- {source.src_path.name} and "
+                        f"{prev_path.name} both map to the same (scenario, variable, "
+                        "entity, year" + (", run" if source.run_id else "") + "); likely Ecospace "
+                        "was configured to write spatial output more than once per year (e.g. "
+                        "monthly), which this pipeline's year-only raster id does not support"
+                    )
+                # the earlier one was the off-cadence extra: replace it below
+                _note_off_cadence(report, prev_path)
+                report.rasters_indexed -= 1
+            seen_ids[raster_id] = (source.src_path, source.timestep)
             out_path = _cog_path(
                 settings.spatial_dir, source.scenario_id, source.domain,
                 source.variable, entity_slug, source.year, source.run_id,
             )
-            index_rows.append({
+            rows_by_id[raster_id] = {
                 "id": raster_id,
                 "model": source.model_id, "model_name": source.model_name,
                 "scenario": source.scenario_id, "domain": source.domain, "variable": source.variable,
@@ -408,12 +458,13 @@ def build_raster_index(
                 # no single shared root left to store paths relative to.
                 "source_path": str(source.src_path),
                 "source_crs_wkt": source.crs_wkt,
-            })
+            }
             report.rasters_indexed += 1
             if source.run_id:
                 report.has_multiple_runs = True
         except Exception as exc:  # noqa: BLE001 - collect and continue
             report.errors.append(f"{source.src_path.name}: {exc}")
+    index_rows = list(rows_by_id.values())
 
     if on_progress is not None and total:
         on_progress("rasters", total, total)

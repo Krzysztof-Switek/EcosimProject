@@ -114,6 +114,10 @@ class AscGridMeta:
     entity_type: str | None    # "group" | "fleet" | None
     entity_name: str | None    # raw name from the filename (output only)
     year: int
+    # Raw simulation month step from the filename (output maps only): kept so
+    # an off-cadence extra map can be told apart from the regular yearly one
+    # when both land in the same year (see spatial_pipeline.build_raster_index).
+    timestep: int | None = None
 
 
 # ECOIND plug-in maps (UG p.229-231): "biodiv_ind_<indicator>-<timestep>.asc", one
@@ -126,9 +130,10 @@ def parse_output_filename(name: str, *, start_year: int) -> AscGridMeta | None:
     """Parse an Ecospace output map filename; ``None`` if not a recognised layer."""
     m = _ECOIND_RE.match(name)
     if m:
-        year = start_year + (int(m.group(2)) - 1) // 12
+        timestep = int(m.group(2))
+        year = start_year + (timestep - 1) // 12
         return AscGridMeta(variable="ecoind_" + slugify(m.group(1)), domain="output",
-                           entity_type=None, entity_name=None, year=year)
+                           entity_type=None, entity_name=None, year=year, timestep=timestep)
     m = _OUTPUT_RE.match(name)
     if not m:
         return None
@@ -139,7 +144,7 @@ def parse_output_filename(name: str, *, start_year: int) -> AscGridMeta | None:
     entity_name, timestep = m.group(2).strip(), int(m.group(3))
     year = start_year + (timestep - 1) // 12
     return AscGridMeta(variable=variable, domain="output", entity_type=entity_type,
-                        entity_name=entity_name, year=year)
+                        entity_name=entity_name, year=year, timestep=timestep)
 
 
 def parse_input_filename(name: str, *, driver: str) -> AscGridMeta | None:

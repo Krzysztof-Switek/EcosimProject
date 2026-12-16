@@ -127,6 +127,8 @@ export interface RasterLayer {
   n_runs: number;
   /** The same variable's time-series label, if it has one (e.g. "Total B (ECOIND)"). */
   label: string | null;
+  /** Results Extractor box, as for time series (catalog/categories.py); null for drivers. */
+  category: string | null;
 }
 
 export interface RasterEntry {

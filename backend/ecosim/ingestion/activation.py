@@ -259,6 +259,12 @@ def _scan_warnings(report: IngestReport, spatial_report: SpatialIndexReport) -> 
             "not loaded on purpose: they hold the same indicators and time steps as the "
             "biodiv_ind_*.asc maps, which are loaded."
         )
+    if spatial_report.off_cadence_skipped:
+        examples = ", ".join(f"\"{n}\"" for n in spatial_report.off_cadence_examples)
+        out.append(
+            f"{spatial_report.off_cadence_skipped:,} extra map(s) written off the regular once-a-year "
+            f"time step were not loaded; the regular map of the same year is used (e.g. {examples})."
+        )
     if report.skipped_unsupported:
         out.append(
             f"{report.skipped_unsupported:,} CSV file(s) were skipped: a known EwE export shape "

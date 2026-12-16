@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from ecosim.catalog.categories import CATEGORY_DIMS
+from ecosim.catalog.categories import CATEGORY_DIMS, categorize
 from ecosim.catalog.runs import RUN_KIND_SQL, run_label
 from ecosim.core.config import Settings, get_settings
 from ecosim.core.db import connect
@@ -470,7 +470,7 @@ def list_raster_layers(settings: Settings | None = None) -> list[dict]:
     """
     settings = settings or get_settings()
     with _ro(settings) as con:
-        return _rows(
+        rows = _rows(
             con,
             """
             SELECT scenario, any_value(model) AS model, any_value(model_name) AS model_name,
@@ -488,6 +488,13 @@ def list_raster_layers(settings: Settings | None = None) -> list[dict]:
             ORDER BY scenario, domain, variable
             """,
         )
+    # Same Results Extractor boxes as the time series (catalog/categories.py),
+    # so both modules group their variables alike; input drivers have none.
+    for r in rows:
+        r["category"] = (
+            categorize(r["variable"], r["n_groups"], r["n_fleets"], 0) if r["domain"] == "output" else None
+        )
+    return rows
 
 
 def list_rasters(

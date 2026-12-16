@@ -88,3 +88,27 @@ def test_ecoind_maps_are_indexed_per_sample_without_runinfo(tmp_path):
     assert [r["label"] for r in list_raster_runs(settings, scenario="ssp1_a002", variable="ecoind_total_b")] == [
         "Sample_00001", "Sample_00002",
     ]
+
+
+def test_off_cadence_extra_map_loses_to_the_regular_one(tmp_path):
+    """Real case (RU_SSP1 Sample_00001): beside the regular ECOIND steps 12, 24,
+    ... 264, 276 there is one extra step 265, which falls in the same year as
+    276. The regular end-of-year map must be indexed, whichever is found first."""
+    import pandas as pd
+
+    from ecosim.ingestion.spatial_pipeline import build_raster_index
+
+    space = tmp_path / "raw" / "SSP1_A002"
+    (space / "RegionAgeStructure").mkdir(parents=True)
+    (space / "RegionAgeStructure" / "AgeStructure_Cod_Region_All_Number.csv").write_text(
+        _ECOSPACE_HEADER + "Max Age,2\n", encoding="utf-8")
+    for step in ("0012", "0024", "0025", "0036"):
+        (space / f"biodiv_ind_Total B-{step}.asc").write_text(_GRID)
+    settings = Settings(output_raw_dir=tmp_path / "raw", store_dir=tmp_path / "store")
+    report = build_raster_index(settings)
+    assert not report.errors
+    assert report.off_cadence_skipped == 1
+    assert report.off_cadence_examples == ["biodiv_ind_Total B-0025.asc"]
+    df = pd.read_csv(settings.spatial_dir / "raster_index.csv")
+    assert sorted(df["year"]) == [2004, 2005, 2006]
+    assert df.loc[df["year"] == 2006, "source_path"].iloc[0].endswith("Total B-0036.asc")
