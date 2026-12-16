@@ -160,12 +160,38 @@ def _read_meta(source_id: str) -> dict | None:
         return None
 
 
-def scan_warnings(source_id: str) -> list[str]:
-    """Warnings recorded by this source's last successful scan (see
-    ``ActivationResult.warnings``) -- ``[]`` if none, or if no scan has
-    been recorded."""
+# A scan message that only says something was left out ON PURPOSE (a
+# duplicate of data that is loaded, or an extra map beside the regular one)
+# is a note, not a warning: nothing is missing and there is nothing to fix.
+# Shown as a muted "ℹ", never as "⚠" (a user took the ECOIND-table line for an
+# error, 2026-12-16). Classified by text so messages already stored in older
+# scans' meta.json are sorted the same way without a rescan.
+_NOTE_MARKERS = (
+    "not loaded on purpose",
+    "a known EwE export shape",
+    "the regular map of the same year is used",
+)
+
+
+def _is_note(message: str) -> bool:
+    return any(m in message for m in _NOTE_MARKERS)
+
+
+def _scan_messages(source_id: str) -> list[str]:
     meta = _read_meta(source_id)
     return list(meta.get("warnings") or []) if meta else []
+
+
+def scan_warnings(source_id: str) -> list[str]:
+    """Real problems recorded by this source's last successful scan (see
+    ``ActivationResult.warnings``): data found but not loaded although it
+    should be. ``[]`` if none, or if no scan has been recorded."""
+    return [m for m in _scan_messages(source_id) if not _is_note(m)]
+
+
+def scan_notes(source_id: str) -> list[str]:
+    """What the last scan left out on purpose (see ``_NOTE_MARKERS``)."""
+    return [m for m in _scan_messages(source_id) if _is_note(m)]
 
 
 def _result_from_meta(meta: dict) -> ActivationResult:

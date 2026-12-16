@@ -362,6 +362,13 @@ export function DataSourcePanel({
                   ))}
                 </ul>
               )}
+              {(source.scan_notes?.length ?? 0) > 0 && (
+                <ul className="datasource__notes muted">
+                  {source.scan_notes.map((n) => (
+                    <li key={n}>ℹ {n}</li>
+                  ))}
+                </ul>
+              )}
               <div className="datasource__loaded-actions-row">
                 {confirmingRemoveId === source.id ? (
                   <span className="datasource__loaded-confirm">

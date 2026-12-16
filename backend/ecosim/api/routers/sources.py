@@ -29,6 +29,7 @@ from ecosim.ingestion.activation import (
     get_running_activation,
     remove_source_and_rebuild,
     request_cancel,
+    scan_notes,
     scan_warnings,
     start_activation,
     start_rescan,
@@ -62,6 +63,9 @@ class SourceOut(BaseModel):
     # ingestion.activation.ActivationResult.warnings. Empty when everything
     # found was loaded (and for scans recorded before this field existed).
     scan_warnings: list[str] = []
+    # What it left out on purpose (duplicates of loaded data) -- information,
+    # not a problem; see ingestion.activation._NOTE_MARKERS.
+    scan_notes: list[str] = []
     # User-set CRS of this source's maps (see DataSource.map_crs); None = as EwE declares.
     map_crs: str | None = None
     # Which EwE models the files come from (see DataSource.models); None = not identified yet.
@@ -86,6 +90,7 @@ class SourceOut(BaseModel):
             scan_duration_seconds=source.scan_duration_seconds,
             cache_size_bytes=dir_size_bytes(source_cache_dir(source.id)),
             scan_warnings=scan_warnings(source.id) if source.status == "ok" else [],
+            scan_notes=scan_notes(source.id) if source.status == "ok" else [],
             map_crs=source.map_crs,
             models=source.models,
             shared=source.shared,

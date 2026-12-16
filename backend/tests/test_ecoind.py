@@ -112,3 +112,18 @@ def test_off_cadence_extra_map_loses_to_the_regular_one(tmp_path):
     df = pd.read_csv(settings.spatial_dir / "raster_index.csv")
     assert sorted(df["year"]) == [2004, 2005, 2006]
     assert df.loc[df["year"] == 2006, "source_path"].iloc[0].endswith("Total B-0036.asc")
+
+
+def test_deliberate_skips_are_notes_not_warnings(tmp_path, monkeypatch):
+    """A scan line saying something was left out on purpose (a duplicate of
+    loaded data) is a note, also when stored by an older scan."""
+    from ecosim.ingestion import activation
+
+    stored = [
+        "3,053 ECOIND map table(s) (biodiv_ind_Ecospace<step>.csv) were not loaded on purpose: "
+        "they hold the same indicators and time steps as the biodiv_ind_*.asc maps, which are loaded.",
+        "2 .asc map file(s) were not loaded: their names match no map format this app recognises yet.",
+    ]
+    monkeypatch.setattr(activation, "_read_meta", lambda _id: {"warnings": stored})
+    assert activation.scan_warnings("x") == [stored[1]]
+    assert activation.scan_notes("x") == [stored[0]]

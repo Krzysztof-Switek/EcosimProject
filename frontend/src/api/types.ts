@@ -218,6 +218,8 @@ export interface DataSource {
   // What the last successful scan found but did NOT load (unrecognised map
   // files, unsupported CSV shapes, unreadable files) -- one sentence each.
   scan_warnings: string[];
+  /** What the last scan left out on purpose (duplicates of loaded data): information only. */
+  scan_notes: string[];
   // CRS the user set for this source's maps (e.g. "EPSG:3035"); null = as EwE declares.
   map_crs: string | null;
   // Which EwE models the files come from; null = not identified yet. See ModelInventory.

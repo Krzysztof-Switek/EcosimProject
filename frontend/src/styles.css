@@ -607,6 +607,8 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .datasource__notice-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .datasource__warnings { margin: 2px 0 0; padding-left: 18px; font-size: 12px; color: var(--warn); }
 .datasource__warnings li { overflow-wrap: anywhere; }
+.datasource__notes { margin: 2px 0 0; padding-left: 18px; font-size: 12px; list-style: none; }
+.datasource__notes li { overflow-wrap: anywhere; }
 /* Reference areas panel (features/regions/ReferenceAreasPanel.tsx). Files a
    pack doesn't use (split parts, a depth grid) are expected, so muted, not --warn. */
 .regionpack__grids { margin: 2px 0 0; padding-left: 18px; font-size: 13px; }
