@@ -621,6 +621,15 @@ body { margin: 0; background: var(--bg); color: var(--text); }
    clearly distinct action, not a third peer in the same button group. */
 .datasource__loaded-actions { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
 .datasource__loaded-actions-group { display: flex; align-items: center; gap: 6px; }
+/* Read-only folder viewer of a data source (features/datasource/SourceTree.tsx). */
+.srctree { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
+.srctree__crumbs { margin-bottom: 4px; overflow-wrap: anywhere; }
+.srctree__summary { margin-bottom: 6px; }
+.srctree__row { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 3px 6px; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 4px; color: inherit; font: inherit; }
+.srctree__row:hover { background: var(--hover, rgba(127,127,127,.12)); }
+.srctree__files { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.srctree__files th, .srctree__files td { padding: 3px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.srctree__files .num { text-align: right; white-space: nowrap; }
 .datasource__loaded-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .datasource__loaded-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .datasource__title { font-size: 24px; font-weight: 700; margin: 0 0 6px; }

@@ -891,3 +891,18 @@ mniej rodzajów map. Realne braki w aplikacji są trzy:
   tam (decyzja 16.12, `CLAUDE.md`). Na serwerze jest wyłącznie RU_SSP1_Calib, w którym
   mapy ECOIND są zaindeksowane. Mapy ECOIND z RU_SSP1 wejdą dopiero, gdy te dane trafią
   na serwer.
+
+### Ustalenia z autorem danych (17.12, tablica „Struktura danych EwE”)
+
+- **Kolejność folderów źródła Ecosampler:** zwykły run w korzeniu (`ecosim_<scen>/`,
+  `<scen Ecospace>/`), potem `Sample_baseline`, potem `Sample_00001…N`. Sprawdzone na serwerze
+  (RU_SSP1_Calib): `Sample_baseline` = zwykły run (różnice tylko w zaokrągleniu ostatniej cyfry).
+- **Układ współrzędnych zależy od modelu:** RU = ETRS (EwE błędnie deklaruje WGS84), model z
+  danymi JRC = WGS84. Potwierdza projekt `DataSource.map_crs` (ustawienie per źródło).
+  Do potwierdzenia: czy RU to dokładnie EPSG:3035.
+- **RU_SSP1_Calib nie ma map biomasy/połowów/wysiłku** (brak `asc/`); w kolejnych
+  przebiegach mają być włączone.
+- **Z RU_SSP1 na serwer:** mapy biomasy, połowów, wysiłku + szeregi czasowe. Run results
+  Ecosim nie zapisuje szeregu wysiłku — wysiłek tylko jako mapa.
+- Otwarte: co Ecosampler losował (Ecopath/Ecosim identyczne w próbkach), krok 265, NoData w
+  1 462 komórkach wody, etykieta „nazwa folderu” w aplikacji.

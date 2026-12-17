@@ -478,3 +478,30 @@ export interface UploadList {
   destination: string | null;
   uploads: UploadRecord[];
 }
+
+/** One folder inside a data source (GET /admin/sources/{id}/tree). */
+export interface SourceTreeGroup {
+  /** Name pattern, e.g. "EcospaceMapBiomass-<name>-<step>.asc"; a lone file's own name. */
+  pattern: string;
+  count: number;
+  size: number;
+  /** How many different <name>/<indicator> values, with a few examples. */
+  names: number;
+  name_examples: string[];
+  steps: number;
+  step_min: number | null;
+  step_max: number | null;
+  example: string;
+  /** How the app treats these files, only where that is certain. */
+  in_app: string | null;
+}
+
+export interface SourceTreeFolder {
+  path: string;
+  parent: string | null;
+  folders: { name: string; files: number; folders: number }[];
+  groups: SourceTreeGroup[];
+  groups_truncated: boolean;
+  files: number;
+  size: number;
+}

@@ -370,6 +370,25 @@ def remove_source(source_id: str) -> dict:
     return {"status": "ok"}
 
 
+@router.get("/sources/{source_id}/tree")
+def source_tree(source_id: str, path: str = "") -> dict:
+    """Read-only listing of one folder inside a data source (``path`` relative
+    to the source's folder): subfolders and files grouped by name pattern --
+    to check what is on the server before an analysis. Open to every account
+    that can see the source, shared ones included; never outside its folder."""
+    from ecosim.ingestion.source_tree import TreePathError, list_folder
+
+    source = get_workspace_registry().get(source_id)
+    if source is None:
+        raise HTTPException(404, f"Unknown data source: {source_id}")
+    try:
+        return list_folder(Path(source.path), path)
+    except TreePathError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(403, f"Cannot list this folder: {exc}") from exc
+
+
 @router.get("/browse", response_model=BrowseOut)
 def browse(path: str | None = None, zip: bool = False) -> BrowseOut:
     """Server-side directory listing for the folder-picker UI -- the browser

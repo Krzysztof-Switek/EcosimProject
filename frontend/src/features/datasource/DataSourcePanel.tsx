@@ -4,6 +4,8 @@ import type { ActivationStatus, NotLocalInfo } from "../../api/client";
 import { useAsync } from "../../api/useAsync";
 import type { DataSource, DataSourceKind } from "../../api/types";
 import { UploadPanel } from "./UploadPanel";
+import { SourceTree } from "./SourceTree";
+import { formatBytes } from "./format";
 import { activationLabel, type ActivatingSource } from "./useActivationTracker";
 
 // Matches the sentinel the backend's GET /admin/browse checks for (see
@@ -53,19 +55,6 @@ function formatDuration(seconds: number): string {
   return rem ? `~${hours} hr ${rem} min` : `~${hours} hr`;
 }
 
-/** "402000000" -> "402 MB"; "0" -> "0 B". Disk space a source's own cache
- * slot uses (see api/types.ts's cache_size_bytes docstring). */
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value >= 100 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`;
-}
 
 /**
  * Kind-scoped picker for one of the two independent data sources (see
@@ -137,6 +126,8 @@ export function DataSourcePanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmingRemoveId, setConfirmingRemoveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // The source whose files are open in the read-only folder viewer.
+  const [treeId, setTreeId] = useState<string | null>(null);
   // Set when the chosen folder's files are cloud-only -- see confirmFolder.
   const [notLocal, setNotLocal] = useState<{ path: string; info: NotLocalInfo } | null>(null);
   // Initial tab only -- deliberately not kept in sync with `sources` after
@@ -386,6 +377,13 @@ export function DataSourcePanel({
                   </span>
                 ) : (
                   <span className="datasource__loaded-actions">
+                    <button
+                      className="btn btn--ghost"
+                      onClick={() => setTreeId(treeId === source.id ? null : source.id)}
+                      title="See the folders and files of this data source on the server"
+                    >
+                      {treeId === source.id ? "Hide files" : "Browse files"}
+                    </button>
                     {!source.shared && (
                     <span className="datasource__loaded-actions-group">
                       <button className="btn btn--ghost" onClick={() => rescanOneSource(source)} disabled={busyId !== null}>
@@ -412,6 +410,7 @@ export function DataSourcePanel({
                   </span>
                 )}
               </div>
+              {treeId === source.id && <SourceTree source={source} />}
             </div>
           ))}
         </section>

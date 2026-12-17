@@ -21,6 +21,7 @@ import type {
   RunEntry,
   ScenarioTreeNode,
   SelectionEntity,
+  SourceTreeFolder,
   TimeseriesResponse,
   UploadList,
   UploadRecord,
@@ -202,6 +203,10 @@ export const api = {
   identifySource: (id: string) => postJson<DataSource>(`/admin/sources/${encodeURIComponent(id)}/identify`),
   setMapCrs: (id: string, mapCrs: string | null) =>
     putJson<DataSource>(`/admin/sources/${encodeURIComponent(id)}/map-crs`, { map_crs: mapCrs }),
+  sourceTree: (id: string, path = "") =>
+    getJson<SourceTreeFolder>(
+      `/admin/sources/${encodeURIComponent(id)}/tree${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    ),
   removeSource: (id: string) => deleteJson<{ status: string }>(`/admin/sources/${encodeURIComponent(id)}`),
   browse: (path?: string, opts?: { zip?: boolean }) => {
     const q = new URLSearchParams();

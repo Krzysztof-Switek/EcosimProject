@@ -11,5 +11,5 @@
   Before proposing any scan or download, say which machine and check it there first.
 - Workflow: edit code -> run pytest / `npx tsc --noEmit` locally (tests use temp dirs) ->
   the user commits -> deploy to the server only after the user explicitly confirms.
-- OneDrive `Flota_dane` holds the original raw EwE exports. Never delete or modify it;
-  it is only a source for uploading data to the server.
+- Do not use OneDrive at all: never read, list, measure or plan from OneDrive folders.
+  Data that is not on the server reaches it through the app's upload.
